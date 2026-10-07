@@ -215,7 +215,7 @@
     ],
     "rows": [
       [
-        "First announcement",
+        "First registration",
         "`pending`",
         "None",
         "None"
@@ -224,31 +224,43 @@
         "Console approval",
         "`active`",
         "Operator-selected requested scopes",
-        "Minted; plaintext collected once on a subsequent resolvable local announcement"
+        "Minted; plaintext collected once on a later local registration the hub can resolve"
       ],
       [
-        "Ordinary manifest update",
+        "Registering the same manifest bytes again",
         "Unchanged",
-        "Intersected with requested scopes; new scopes ungranted",
+        "Unchanged",
         "Retained"
       ],
       [
-        "Changed executable, launch target, placement set, rationale for an existing scope, or verb path list",
+        "Any changed byte of the manifest file (a new `version` included), a different executable, or the manifest file missing",
         "`active` → `pending`",
         "Retained, subject to requested-scope pruning; unusable while pending",
         "Cleared; console re-approval required"
       ],
       [
-        "Different hub identity on announcement",
-        "`pending`",
+        "Different hub identity at registration",
+        "`pending` (a revoked id stays `revoked`)",
         "Cleared",
         "Cleared; console re-approval required"
       ],
       [
         "Console revoke",
-        "`revoked`",
+        "`revoked`, and on the revoked list for those bytes",
         "Cleared",
-        "Cleared; announcing again does not undo revocation"
+        "Cleared; registering the same bytes again does not undo revocation, and new bytes wait for Approve"
+      ],
+      [
+        "Console ban of the charm",
+        "Not loaded; registering answers `403` `CHARM_BANNED`",
+        "Cleared",
+        "Cleared"
+      ],
+      [
+        "Un-revoke or Unban",
+        "`pending`; the id stays claimed",
+        "None (cleared by the revoke or ban)",
+        "None until a console approval mints one"
       ],
       [
         "Hub restart after ticket collection",
@@ -293,7 +305,7 @@
         "`302` to the guest surface. These sit in front of the route rather than in it, so the answer is a redirect and not an error body. A local caller is exempt from the party redirect"
       ],
       [
-        "This hub already holds 500 registrations",
+        "This hub already holds 500 registration records",
         "`403` `REGISTRY_FULL` — the ceiling on distinct ids. An id **already** registered still updates at the ceiling, so a full hub cannot stop you shipping a new version"
       ],
       [
@@ -341,12 +353,20 @@
         "`400` `SETTINGS_SCOPE_MISSING` — settings that could never be granted could never be shown, so you are told now"
       ],
       [
-        "The `id` is claimed by another publisher",
-        "`409` `ID_CLAIMED` — the first record is unchanged"
+        "The `id` is claimed by another publisher, or it is an id MBXHub ships",
+        "`409` `ID_CLAIMED` — the first record is unchanged; for a shipped id the message says it ships with this hub"
       ],
       [
-        "The hub could not read its own registry (a scanner or indexer was holding the file, and one retry did not clear it)",
-        "`503` `REGISTRY_BUSY` — nothing was written; your approval, credential and `charmId` stand; announce again"
+        "Your publisher and `id` are on this hub’s ban list",
+        "`403` `CHARM_BANNED` — nothing is written, and a manifest file for you placed by hand is not loaded either. Only the person at the console can lift it, with *Unban*"
+      ],
+      [
+        "Your registration record, or the hub’s revoked or ban list, will not parse or was written by a newer build",
+        "`500` `REGISTRY_RECORD_REFUSED` — nothing is written, and a person has to repair or remove the file first. **While either list cannot be read, every registration is refused**, because nothing can say you are not on it"
+      ],
+      [
+        "The hub could not read its own registry just now (a scanner or indexer was holding your record or one of the lists, and one retry did not clear it)",
+        "`503` `REGISTRY_BUSY` — nothing was written; your approval, credential and `charmId` stand; register again"
       ]
     ]
   }
