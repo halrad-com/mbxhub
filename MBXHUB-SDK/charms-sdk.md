@@ -530,7 +530,7 @@ PUT /charms/{id}/store   → 200 { "success": true, "data": { "id", "bytes" } }
 
 One JSON object per charm, at most 65536 bytes of UTF-8, replaced whole by each PUT and written atomically. From the hub’s own machine only. With your ticket, the dispatch check asks for `store` (`403` `not-granted` otherwise) and the ticket opens **your** store and no other. Without a ticket a local caller is treated as the console, and is let in only for a charm that is `active` on this hub, not banned, reserved or declined for `store`, and holds it.
 
-**The `settings` member is where the hub keeps your setting values.** A PUT replaces it with the rest of the document, so read, change and write back. Refusals: `403 STORE_NOT_GRANTED`, `404 CHARM_NOT_FOUND`, `503 REGISTRY_BUSY`, `413 STORE_TOO_LARGE`, `400 STORE_INVALID_JSON`, `500 STORE_WRITE_FAILED`, `500 STORE_READ_FAILED`.
+**The `settings` member is where the hub keeps your setting values.** A PUT keeps the `settings` member the hub wrote (the operator's choices) unless your charm holds the `settings` scope; a charm that holds it writes the whole document. Refusals: `403 STORE_NOT_GRANTED`, `404 CHARM_NOT_FOUND`, `503 REGISTRY_BUSY`, `413 STORE_TOO_LARGE`, `400 STORE_INVALID_JSON`, `500 STORE_WRITE_FAILED`, `500 STORE_READ_FAILED`.
 
 ### Settings
 
