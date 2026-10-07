@@ -105,6 +105,26 @@
         "`source`",
         "per entry",
         "for a placement that shows pixels (`tab` / `window` / `overlay`): a path or a render source such as `spout:<sender>`. **A `window` or `overlay` source is hosted by the MBXHub Shell**, which opens the named Spout sender and presents it. It requires the `render:spout` capability: without a current grant the hub withholds the value and reports `blocked`, and the Shell re-checks authorization every five seconds while a source is hosted. `tab` is parsed and carried with nothing filling it yet"
+      ],
+      [
+        "`body`",
+        "per entry",
+        "on a `post <path>` verb: the JSON object a press sends, `{}` when absent. `{settings.<key>}` inside a string value is replaced with that setting’s value at the press"
+      ],
+      [
+        "`say`",
+        "per entry",
+        "on a `post <path>` verb: one line, at most 200 characters, shown after a press that succeeded. `{key}` is filled from the route’s `data`, one level deep"
+      ],
+      [
+        "`confirm`",
+        "per entry",
+        "on a `post <path>` verb: one line, at most 200 characters, asked before the press. The surface sends on a second tap within 3 seconds"
+      ],
+      [
+        "`settings`",
+        "top level",
+        "the knobs you offer: `{key, type, default, options, min, max, step, description, tier}` per entry. Needs the `settings` scope; shown and written only while you hold it"
       ]
     ]
   },
@@ -166,7 +186,7 @@
       ],
       [
         "`overlay`",
-        "HUD launch button only; requires a `launch` target",
+        "HUD launch button only; requires a `launch` target, or a verb and the `verbs` grant",
         "No"
       ],
       [
@@ -213,7 +233,7 @@
         "Retained"
       ],
       [
-        "Changed executable, launch target, placement set, or rationale for an existing scope",
+        "Changed executable, launch target, placement set, rationale for an existing scope, or verb path list",
         "`active` → `pending`",
         "Retained, subject to requested-scope pruning; unusable while pending",
         "Cleared; console re-approval required"
@@ -307,6 +327,18 @@
       [
         "An `expand[]` entry writes a target after the `launch` verb — `\"action\": \"launch thing.exe\"`",
         "`400` `INVALID_ACTION` — naming the entry. The verb is bare; the target belongs in the manifest’s top-level `launch` field, which is the string the person approves and the only one that is launched"
+      ],
+      [
+        "A verb’s `say` or `confirm` is blank, not one line, or over 200 characters; its `body` is not a JSON object",
+        "`400` `VERB_SAY_INVALID`, `VERB_CONFIRM_INVALID` or `VERB_BODY_INVALID` — the verb is named and nothing is written"
+      ],
+      [
+        "A `settings[]` entry is malformed",
+        "`400` `SETTING_KEY_INVALID`, `SETTING_TYPE_UNKNOWN`, `SETTING_TIER_UNKNOWN`, `SETTING_RANGE_INVALID` or `SETTING_DEFAULT_INVALID` — the first fault, judged per entry in that order, naming the key; nothing is written. `SETTING_RANGE_INVALID` is an `int` or `double` setting whose `min`, `max` or `step` is NaN, infinite, or of magnitude 7.9e28 or more"
+      ],
+      [
+        "The manifest declares `settings[]` without asking for the `settings` scope",
+        "`400` `SETTINGS_SCOPE_MISSING` — settings that could never be granted could never be shown, so you are told now"
       ],
       [
         "The `id` is claimed by another publisher",

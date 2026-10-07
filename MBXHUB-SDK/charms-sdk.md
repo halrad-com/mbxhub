@@ -2,7 +2,7 @@
 
 A **charm** is an extension of MBXHub. The ones that ship with it are pages we wrote; this document is how anyone writes one — how an application announces itself, what it may ask for, how a person grants it, and what MBXHub promises not to break. It is the companion to the [REST API](https://mbxhub.com/api.html) and [llms.txt](https://mbxhub.com/llms.txt), and it describes the inspected source behavior; this does not assert that every feature has been live verified.
 
-Originally written against **MBXHub 0.5.5.1**. Reconciled on 2026-09-07 against implementation revision `325ed35839b3fd3f3732dde4969fb28284111182`. Your own hub serves the reference for the build you are actually
+Originally written against **MBXHub 0.5.5.1**. Reconciled on 2026-09-07 against implementation revision `325ed35839b3fd3f3732dde4969fb28284111182`. The charm capabilities — verbs, the store and settings, with the dice as their worked example — were added on 2026-10-07 against implementation revision `8e61c23d1`. Your own hub serves the reference for the build you are actually
 talking to at `/docs`, and a terse machine-readable copy at `/llms.txt`.
 
 **New here? Read [the integration guide](integration-guide.md) first** — how the pieces fit and the
@@ -44,7 +44,7 @@ The tests that keep them apart: if it changes what evidence can be gathered abou
 | `rail` | Rendered; default charm placement | No |
 | `rail-menu` | Rendered; charm-level `display: action-menu` | No |
 | `menu` | Tools → MBXHub; click re-reads eligibility and delivers by kind | Yes |
-| `overlay` | HUD launch button only; requires a `launch` target | No |
+| `overlay` | HUD launch button only; requires a `launch` target, or a verb and the `verbs` grant | No |
 | `window` | Named; placement-driven rendering not implemented. Shell pop-out is separate | No |
 | `node` / `tab` | Named; no MusicBee surface implemented | Listed in `restartRequired`; a restart does not implement them |
 | `hotkey` / `status` | Named; no MusicBee surface implemented | Listed in `restartRequired`; a restart does not implement them |
@@ -60,7 +60,7 @@ The tests that keep them apart: if it changes what evidence can be gathered abou
 |---|---|---|
 | `webapp` | a path | open this page |
 | `iframe-cmd` | a command | send this command to the page already open |
-| `post` | a hub path | call this MBXHub endpoint |
+| `post` | a hub path | call this MBXHub endpoint. For a registered charm this is a **verb**, performed by the hub as the charm — see *Verbs, the store and settings* below |
 | `http…` (bare URL) | a LAN address | call this device directly, through MBXHub’s LAN proxy |
 | `launch` | **none** — the verb is bare | start the program the manifest’s top-level `launch` field names, under the launch policy below |
 
@@ -110,6 +110,10 @@ A charm is a JSON file. Almost every shipping charm is exactly this shape:
 | `registration` | top level | the hub’s own record for a registered charm. Written by the hub, never by you |
 | `placement` | per entry | where the entry appears. Read; absent means the charm’s own placement, which is `rail` unless `display` is `action-menu`. There is no top-level `placement` field in this build — a charm’s own placement comes from its `display` |
 | `source` | per entry | for a placement that shows pixels (`tab` / `window` / `overlay`): a path or a render source such as `spout:<sender>`. **A `window` or `overlay` source is hosted by the MBXHub Shell**, which opens the named Spout sender and presents it. It requires the `render:spout` capability: without a current grant the hub withholds the value and reports `blocked`, and the Shell re-checks authorization every five seconds while a source is hosted. `tab` is parsed and carried with nothing filling it yet |
+| `body` | per entry | on a `post <path>` verb: the JSON object a press sends, `{}` when absent. `{settings.<key>}` inside a string value is replaced with that setting’s value at the press |
+| `say` | per entry | on a `post <path>` verb: one line, at most 200 characters, shown after a press that succeeded. `{key}` is filled from the route’s `data`, one level deep |
+| `confirm` | per entry | on a `post <path>` verb: one line, at most 200 characters, asked before the press. The surface sends on a second tap within 3 seconds |
+| `settings` | top level | the knobs you offer: `{key, type, default, options, min, max, step, description, tier}` per entry. Needs the `settings` scope; shown and written only while you hold it |
 <!-- sdk:fields:end -->
 
 Top-level `icon` / `action` / `display` / `msg` are the single-action shorthand; `expand[]` is the list. A charm may use either.
@@ -252,6 +256,9 @@ A refusal is always a stated code, never a silent drop.
 | A sentence that is not one line, or is longer than 200 characters once trimmed | `400` `SCOPE_RATIONALE_INVALID` — the offending scope is named and nothing is written. Refused at *every* schema version: a sentence that cannot be shown on the one row it gets is not made showable by the version it arrived under |
 | A `scopeReasons` key naming a scope this manifest does not ask for | `400` `SCOPE_RATIONALE_UNKNOWN` — refused rather than dropped, for exactly `UNKNOWN_SCOPE`’s reason: you wrote words nobody would ever read, and you are here now to fix them. Refused at every schema version |
 | An `expand[]` entry writes a target after the `launch` verb — `"action": "launch thing.exe"` | `400` `INVALID_ACTION` — naming the entry. The verb is bare; the target belongs in the manifest’s top-level `launch` field, which is the string the person approves and the only one that is launched |
+| A verb’s `say` or `confirm` is blank, not one line, or over 200 characters; its `body` is not a JSON object | `400` `VERB_SAY_INVALID`, `VERB_CONFIRM_INVALID` or `VERB_BODY_INVALID` — the verb is named and nothing is written |
+| A `settings[]` entry is malformed | `400` `SETTING_KEY_INVALID`, `SETTING_TYPE_UNKNOWN`, `SETTING_TIER_UNKNOWN`, `SETTING_RANGE_INVALID` or `SETTING_DEFAULT_INVALID` — the first fault, judged per entry in that order, naming the key; nothing is written. `SETTING_RANGE_INVALID` is an `int` or `double` setting whose `min`, `max` or `step` is NaN, infinite, or of magnitude 7.9e28 or more |
+| The manifest declares `settings[]` without asking for the `settings` scope | `400` `SETTINGS_SCOPE_MISSING` — settings that could never be granted could never be shown, so you are told now |
 | The `id` is claimed by another publisher | `409` `ID_CLAIMED` — the first record is unchanged |
 | The hub could not read its own registry (a scanner or indexer was holding the file, and one retry did not clear it) | `503` `REGISTRY_BUSY` — nothing was written; your approval, credential and `charmId` stand; announce again |
 <!-- sdk:errors:end -->
@@ -269,18 +276,19 @@ A refusal is always a stated code, never a silent drop.
 
 **A caller the hub could not resolve does not collect it either.** When the peer lookup runs and cannot say which process is calling, the answer is still `active` and still states `grantedScopes`, the plaintext stays parked, and the body carries `"ticketWithheld": "caller-unresolved"`. Announce again from a connection the hub *can* resolve and the next answer delivers it, exactly once as before. That field is what tells this apart from the ordinary *you already collected it* answer, which is otherwise byte-identical and has the opposite remedy; it is **absent** from every other answer rather than sent as null, so its presence is the whole signal. It applies to every kind, not only `proc` — what failed is *who is calling*, which is not a question about substrate. The same lookup is what records your executable and your tier, so a registration nothing could resolve records neither: a charm no lookup has ever answered for carries no tier at all rather than `unsigned`, and one resolved before keeps what that lookup found.
 
-**Five things take an approval back**, all of them on your next announcement, and all with the same disposition — back to `pending`, ticket cleared, and a person approves again. Four are about what you declared and keep your grants:
+**Six things take an approval back**, all of them on your next announcement, and all with the same disposition — back to `pending`, ticket cleared, and a person approves again. Five are about what you declared and keep your grants:
 
 - announcing from a **different executable** than the one that was approved;
 - declaring a **different `launch` or `launchFallback` target** — a scheme swapped for another, or an executable whose arguments changed;
 - declaring a **different set of placements** than the row the person approved showed — your own placement plus whatever your `expand[]` entries resolve to;
-- **rewording why you want a capability you already asked for** — the sentence in `scopeReasons`, compared trimmed and case-*sensitively*, because it is prose a person read rather than a path or a keyword. It is the basis of their consent, so new words need a new yes.
+- **rewording why you want a capability you already asked for** — the sentence in `scopeReasons`, compared trimmed and case-*sensitively*, because it is prose a person read rather than a path or a keyword. It is the basis of their consent, so new words need a new yes;
+- **changing where your verbs post**, the fifth trigger — the list of `post <path>` paths the approval row showed (`verbs: POST /autoq/dice`), in manifest order with duplicates kept, compared exactly: a path added, removed, reordered or respelled. A reorder counts because `?verb=<n>` presses by position. Labels, icons, `say`, `body` and `confirm` are not part of it.
 
-The fifth is about the hub, not you: a record approved under a **different hub install** — a charms folder carried to another machine — goes back to `pending` on its first announcement there, and this one also **releases the grants**, because the person who granted them is not the person running this hub.
+The sixth is about the hub, not you: a record approved under a **different hub install** — a charms folder carried to another machine — goes back to `pending` on its first announcement there, and this one also **releases the grants**, because the person who granted them is not the person running this hub.
 
 The rationale trigger compares **only scopes the record already carried**: asking for a new capability is the grants-pruning path’s business, not this one, so adding a scope does not knock you back on a rule about words that were never read. It does mean that the first announcement in which an *already-approved* charm starts sending sentences costs it its approval once — the row goes from *no reason given* to your words, which is the row reading differently, exactly as the rule says. Adopt `scopeReasons` in a release you would expect a re-approval in.
 
-The placement set is compared case-insensitively as a *set*, so order, duplicates, labels, icons and actions move nothing and an ordinary version bump is untouched: adding a second `rail` entry to a charm that is already a bar button changes no set, and adding a `menu` entry to a charm that declared only `rail` entries does. Removal counts too — the row said one thing and now says another. Clearing the ticket is part of the disposition rather than a consequence of it: the old credential resolves to nothing, so a gated call presenting it answers `401`, and a charm cannot move its own launch gate and keep the yes. A registration whose caller could not be resolved is not an observation at all, so it can neither move that gate nor erase what is on the record.
+The placement set is compared case-insensitively as a *set*, so order, duplicates, labels, icons and actions move nothing (a verb’s path is the fifth trigger’s business, not this one’s) and an ordinary version bump is untouched: adding a second `rail` entry to a charm that is already a bar button changes no set, and adding a `menu` entry to a charm that declared only `rail` entries does. Removal counts too — the row said one thing and now says another. Clearing the ticket is part of the disposition rather than a consequence of it: the old credential resolves to nothing, so a gated call presenting it answers `401`, and a charm cannot move its own launch gate and keep the yes. A registration whose caller could not be resolved is not an observation at all, so it can neither move that gate nor erase what is on the record.
 
 A `pending` registration has no usable ticket and receives no privileged access. First registration has no grants; approval-invalidating updates can retain stored grants for re-approval, as the lifecycle table specifies. Rail surfaces hide pending registrations; a menu built earlier may remain visible but refuses activation.
 
@@ -292,7 +300,7 @@ A `pending` registration has no usable ticket and receives no privileged access.
 | First announcement | `pending` | None | None |
 | Console approval | `active` | Operator-selected requested scopes | Minted; plaintext collected once on a subsequent resolvable local announcement |
 | Ordinary manifest update | Unchanged | Intersected with requested scopes; new scopes ungranted | Retained |
-| Changed executable, launch target, placement set, or rationale for an existing scope | `active` → `pending` | Retained, subject to requested-scope pruning; unusable while pending | Cleared; console re-approval required |
+| Changed executable, launch target, placement set, rationale for an existing scope, or verb path list | `active` → `pending` | Retained, subject to requested-scope pruning; unusable while pending | Cleared; console re-approval required |
 | Different hub identity on announcement | `pending` | Cleared | Cleared; console re-approval required |
 | Console revoke | `revoked` | Cleared | Cleared; announcing again does not undo revocation |
 | Hub restart after ticket collection | Unchanged | Unchanged | Collected ticket survives; no time-based expiry |
@@ -319,7 +327,7 @@ A capability is either **granted** or it is not, and when it is not there are **
 - **Nothing is reserved to its author.** There is no capability that charms we write can hold and yours cannot. If a class is reserved, it is reserved for everyone, including us.
 - **A partial grant is normal, not a failure.** Ask for four classes, be granted three, and you receive a ticket carrying three. The fourth returns an error naming itself. Design for this: it is the expected outcome, not an edge case.
 
-**What you may ask for is a named list, not a guess.** A capability is named `area:verb` — `proxy:lan`, `library:read`, `automation:wake` — and the authoritative list for the build you are talking to is readable at `GET /charms/capabilities`, with each entry’s current maturity and whether it is reserved. A scope name the build does not know is refused by name at registration, never silently dropped.
+**What you may ask for is a named list, not a guess.** A capability is named `area:verb` — `proxy:lan`, `library:read`, `automation:wake` — except the three a charm uses for itself, `verbs`, `store` and `settings`, which are one word each (see *Verbs, the store and settings* below); the authoritative list for the build you are talking to is readable at `GET /charms/capabilities`, with each entry’s current maturity and whether it is reserved. A scope name the build does not know is refused by name at registration, never silently dropped.
 
 **Every scope you request carries one sentence of your own saying why.** Write it as the truth, for the person, not for us; a rationale that does not match what the application then does is what gets an extension revoked. The carrier is a top-level `scopeReasons` object, scope name to sentence, beside `scopes` rather than inside it, so no manifest that has ever shipped changes shape:
 
@@ -418,7 +426,10 @@ POST /charms/{id}/launch   → 200 { "id", "launched", "raised", "launchKind" },
 ```
 
 `launchKind` is `scheme` or `exe`, which is all a button needs; **your launch target is never
-returned**, because it is the operator's to read on the approval row. The press is **local-only**, so
+returned**, because it is the operator's to read on the approval row. A charm with no `launch`
+target that declares a verb, holds the `verbs` grant and claims `overlay` is a tile too:
+`launchKind` is `post`, and the row adds `verbIndex` and, when the verb has one, `confirm` — see
+*Verbs, the store and settings* below for what its press answers. The press is **local-only**, so
 from another machine the list answers empty with `local: false` rather than drawing tiles that cannot work.
 The launch route takes **no target parameter** — the same structural binding that keeps *what was
 approved* and *what starts* from coming apart.
@@ -479,6 +490,112 @@ A `menu` entry whose action is the bare verb `launch` starts the manifest’s `l
 
 The remaining MusicBee-side doors — a navigator node, a tab, a hotkey, a background-task status line — are not in this build, and none of them ships without its delivery path.
 
+## Verbs, the store and settings
+
+Three capabilities a charm asks for in its own name. They are granted like any other scope — asked for in `scopes`, each with its sentence in `scopeReasons`, approved in the Charm Manager — and all three are `lab`.
+
+| Scope | Name on the approval row | What a person is agreeing to |
+|---|---|---|
+| `verbs` | Verbs | post to hub routes its manifest names |
+| `store` | Store | keep a small document on the hub |
+| `settings` | Settings | offer knobs the hub renders |
+
+### Verbs
+
+A verb is an `expand[]` entry whose `action` is `post <path>` — `post` in lower case, one space. It may carry `body`, `say` and `confirm` (see the field table). Registration refuses a malformed one by name: `VERB_SAY_INVALID`, `VERB_BODY_INVALID`, `VERB_CONFIRM_INVALID`.
+
+**A verb runs as your charm, and the hub runs it.** A person presses it on the HUD, the Charm Bar or the dashboard; the surface calls `POST /charms/{id}/launch?verb=<n>`; the hub POSTs your path to its own REST port over loopback with your body, and the dispatch check judges that request against **your** grants — never the standing of the page or the person who pressed it. The press needs an `active` registration, the `verbs` grant and a path the hub allows; otherwise it is `403 LAUNCH_REFUSED` with the reason.
+
+**`X-MBXHub-Verb` is the hub’s, not yours.** The hub mints a single-use value for each press, good for 15 seconds, puts it on its own loopback POST, and spends it before the route runs. A client never sends it and your charm never sees it; there is nothing for you to set or check. What you get back is the launch answer:
+
+```
+POST /charms/{id}/launch?verb=0
+→ 200 { "id", "launchKind": "post", "status", "data" | "error", "say" }
+```
+
+It is `200` whatever the route said, because the press happened. `status` is the route’s own HTTP status; `data` is the route’s `data` (or the route’s whole answer when it is JSON without the hub’s envelope) and `error` its `error`; an answer that is not JSON is `error.code` `VERB_ANSWER_UNREADABLE`. `say` is your `say` with `{key}` filled from `data`, and only when `status` is 2xx. The hub waits up to 10 seconds. Other refusals: `400 VERB_INDEX_INVALID` (`?verb=` out of range), `409 VERB_IN_FLIGHT` (your last press is still running), `502 VERB_UNREACHABLE`, `503 VERB_UNAVAILABLE`, `400 VERB_BODY_INVALID`.
+
+**`?verb=<n>` counts your `post` entries only**, 0-based, in manifest order. Without it a press starts your `launch` target when you declare one, and performs your first verb otherwise.
+
+**The paths a verb may name.** A plain rooted path on the hub — no query, fragment, backslash, control character, dot segment, `//` or encoded backslash, shorter than 512 characters; `/api/v1/` is stripped and case is ignored for the comparison. These are refused with everything beneath them, because the hub answers them differently for a caller on its own machine and a verb comes from that machine: `/app/exit`, `/app/restart`, `/system/open-settings`, `/system/shell-bridge`, `/system/config`, `/system/settings`, `/system/default-page`, `/system/theme`, `/charms/register`, `/queue/projection`, `/partymode/start`, `/system/events`, `/rpc`, and `/charms/{id}/launch`. The path is judged at the press, not at registration.
+
+**Changing your verb paths takes the approval back** — the fifth trigger, under *Announcing again* above.
+
+### The store
+
+```
+GET /charms/{id}/store   → 200 { "success": true, "data": <your document, or {}> }
+PUT /charms/{id}/store   → 200 { "success": true, "data": { "id", "bytes" } }
+```
+
+One JSON object per charm, at most 65536 bytes of UTF-8, replaced whole by each PUT and written atomically. From the hub’s own machine only. With your ticket, the dispatch check asks for `store` (`403` `not-granted` otherwise) and the ticket opens **your** store and no other. Without a ticket a local caller is treated as the console, and is let in only for a charm that is `active` on this hub, not banned, reserved or declined for `store`, and holds it.
+
+**The `settings` member is where the hub keeps your setting values.** A PUT replaces it with the rest of the document, so read, change and write back. Refusals: `403 STORE_NOT_GRANTED`, `404 CHARM_NOT_FOUND`, `503 REGISTRY_BUSY`, `413 STORE_TOO_LARGE`, `400 STORE_INVALID_JSON`, `500 STORE_WRITE_FAILED`, `500 STORE_READ_FAILED`.
+
+### Settings
+
+A top-level `settings[]`, one entry per knob:
+
+| Field | Meaning |
+|---|---|
+| `key` | one lower-case letter, then up to 39 letters or digits; unique; never `settings` |
+| `type` | `bool`, `int`, `double`, `string` or `options` |
+| `default` | required; a value of the type |
+| `options` | the choices, for `options` |
+| `min`, `max`, `step` | for `int` and `double`; each finite and of magnitude under 7.9e28 |
+| `description` | shown beside the control |
+| `tier` | `basic`, `advanced` or `dangerous`; absent is `basic` |
+
+Declaring `settings[]` requires the `settings` scope (`SETTINGS_SCOPE_MISSING` otherwise). Registration refuses the first fault, naming the key: `SETTING_KEY_INVALID`, `SETTING_TYPE_UNKNOWN`, `SETTING_TIER_UNKNOWN`, `SETTING_RANGE_INVALID`, `SETTING_DEFAULT_INVALID`.
+
+**Where they appear.** Only while your registration is `active` on this hub and holds `settings`: the web settings page draws one row per setting, keyed `charm.<id>.<key>`, and the Charm Manager draws them on your row. They are grouped under your `label` when it is plain ASCII (letters, digits, space, `.`, `_`, `-`) and, ignoring case, matches no hub settings category, no `Object.prototype` member name and no other charm’s label; otherwise under your `id`.
+
+**How you read them.** In a verb, write `{settings.<key>}` inside a string value of `body`; the hub replaces it at the press with the stored value, or the default when nothing valid is stored. Without the `settings` grant your verb gets your manifest defaults and still fires. A charm holding `store` can also read them from the store’s `settings` member.
+
+**How the person writes them.** On the web settings page or the Charm Manager row, which send `charm.<id>.<key>` to `PUT /system/config`. Values are judged strictly by JSON kind; an undeclared key is `400 CHARM_SETTING_UNDECLARED`, a value the setting does not accept is `400 CHARM_SETTING_INVALID`, both naming the keys, and nothing in that request is applied.
+
+### The worked example: the dice
+
+MBXHub ships one charm built this way, `halrad.dice`. This is its manifest, as shipped:
+
+```json
+{
+    "id": "halrad.dice",
+    "schemaVersion": 2,
+    "publisher": "halrad",
+    "version": "1.0.0",
+    "kind": "endpoint",
+    "label": "Dice",
+    "icon": "🎲",
+    "scopes": ["verbs", "store", "settings"],
+    "scopeReasons": {
+        "verbs": "Plays a random album when pressed.",
+        "store": "Remembers the last roll so the next one differs.",
+        "settings": "Chooses what the dice rolls over and what a press does."
+    },
+    "expand": [
+        {
+            "icon": "🎲",
+            "label": "Play something",
+            "action": "post /autoq/dice",
+            "body": { "scope": "{settings.scope}", "onPress": "{settings.onPress}" },
+            "say": "{album} - {artist}",
+            "placement": "overlay"
+        }
+    ],
+    "settings": [
+        { "key": "scope", "type": "options", "options": ["library", "unheard"], "default": "library", "description": "What the dice rolls over" },
+        { "key": "onPress", "type": "options", "options": ["play", "seed"], "default": "play", "description": "Play the album, or seed a station from it" }
+    ]
+}
+```
+
+**It ships seeded, but pending.** At every start the hub registers it as a `pending` registration with this hub’s id and **no grants**. Until the operator approves it and its three scopes in the Charm Manager, it is not drawn on any surface, `GET /charms/services` does not list it, a press answers `403 LAUNCH_REFUSED`, its store answers `403 STORE_NOT_GRANTED`, and its settings are not shown. That is the consent step every registration goes through, ours included; a first-party charm does not skip it.
+
+Once approved: `GET /charms/services` lists it, so it is a tile in the HUD’s Services drawer and a launcher on the desktop Charm Bar (its verb claims `overlay`; it has no dashboard rail entry). A press posts `/autoq/dice` with `{ "scope", "onPress" }` from its settings, the route rolls an album, and the surface shows the dice’s `say` with the route’s `album` and `artist` filled in. `scope: unheard` rolls only an album none of whose tracks has a play count above zero; `onPress: seed` queues the album next and starts the radio from it instead of replacing the queue. The last roll is kept in the dice’s own store as `lastAlbum`, while it holds `store`, so the next press rolls something else.
+
+An approved dice is left alone at every start and is never overwritten by the seeder. **A hub id reset** (resetting the network setup) sends it back to `pending` at the next start, with its grants released, and the operator approves it again.
+
 ## Trust — it sets the noise, never the capability
 
 Signature and catalog status decide **how loudly you have to ask**, never **what you may hold**.
@@ -534,10 +651,12 @@ The documentation reconciliation ran 270 targeted Release tests, all passing, co
 
 Still outstanding: a real MusicBee Tools-menu click, a launch on an install with a narrowed allow-list, page activation forwarding in a browser, and long wall-clock ticket survival. The internal implementation ledger owns the detailed evidence inventory.
 
+The verbs, store and settings section was written from the source and its automated tests at `8e61c23d1`. Not yet observed on a running install: the dice approved in the Charm Manager and pressed from the HUD, its settings drawn on the web settings page, and its capture replayed against a build that carries the store route.
+
 Top-level placement shorthand, source-driven rendering, MusicBee doors other than the menu, no-surface declaration, certificate-renewal continuity, and endpoint-reach presentation remain unimplemented. The existing Shell pop-out and HUD launch tile do not imply those features exist.
 
 ## Telling us it is wrong
 
 The most useful thing you can send back is the endpoint your integration reads that is not on the frozen list, or the clause here you would not implement. A clause nobody adopts is worse than a missing one, because it looks like a contract.
 
-Charms SDK — reconciled September 7, 2026. Describes the inspected implementation revision above; anything marked *not in this build* is designed and not yet shipped, with no date attached. See also [the REST API](https://mbxhub.com/api.html) and [Charms](/features.html#charms).
+Charms SDK — reconciled September 7, 2026; verbs, the store and settings added October 7, 2026. Describes the inspected implementation revisions above; anything marked *not in this build* is designed and not yet shipped, with no date attached. See also [the REST API](https://mbxhub.com/api.html) and [Charms](/features.html#charms).
