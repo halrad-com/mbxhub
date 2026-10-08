@@ -2,7 +2,7 @@
 
 A **charm** is an extension of MBXHub. The ones that ship with it are pages we wrote; this document is how anyone writes one — how an application registers itself, what it may ask for, how a person grants it, and what MBXHub promises not to break. It is the companion to the [REST API](https://mbxhub.com/api.html) and [llms.txt](https://mbxhub.com/llms.txt), and it describes the inspected source behavior; this does not assert that every feature has been live verified.
 
-Originally written against **MBXHub 0.5.5.1**. Reconciled on 2026-09-07 against implementation revision `325ed35839b3fd3f3732dde4969fb28284111182`. The charm capabilities — verbs, the store and settings — were added on 2026-10-07 against implementation revision `8e61c23d1`; the same day the hub's Dice became a plain charm page, and the worked example is now a charm of your own. Your own hub serves the reference for the build you are actually
+Originally written against **MBXHub 0.5.5.1**. Reconciled on 2026-09-07 against implementation revision `325ed35839b3fd3f3732dde4969fb28284111182`. The charm capabilities — verbs, the store and settings — were added on 2026-10-07 against implementation revision `8e61c23d1`; the same day the hub's Dice became an in-box charm (`dice`) like ARiA, and the capabilities are described here without a worked example. Your own hub serves the reference for the build you are actually
 talking to at `/docs`, and a terse machine-readable copy at `/llms.txt`.
 
 **New here? Read [the integration guide](integration-guide.md) first** — how the pieces fit and the
@@ -573,50 +573,9 @@ Declaring `settings[]` requires the `settings` scope (`SETTINGS_SCOPE_MISSING` o
 
 **How the person writes them.** On the web settings page or the Charm Manager row, which send `charm.<id>.<key>` to `PUT /system/config`. Values are judged strictly by JSON kind; an undeclared key is `400 CHARM_SETTING_UNDECLARED`, a value the setting does not accept is `400 CHARM_SETTING_INVALID`, both naming the keys, and nothing in that request is applied.
 
-### The worked example
+### The in-box Dice
 
-A charm of your own that rolls an album with all three capabilities. No charm MBXHub ships is built this way: the hub's own Dice (`halrad.dice`) is a plain charm whose button opens a page, `/pages/dice.html`, and its two settings live on that page.
-
-```json
-{
-    "id": "com.example.roll",
-    "schemaVersion": 2,
-    "publisher": "Example",
-    "version": "1.0.0",
-    "kind": "endpoint",
-    "label": "Roll",
-    "icon": "🎲",
-    "scopes": ["verbs", "store", "settings"],
-    "scopeReasons": {
-        "verbs": "Plays a random album when pressed.",
-        "store": "Keeps a document of its own.",
-        "settings": "Chooses what it rolls over and what a press does."
-    },
-    "expand": [
-        {
-            "icon": "🎲",
-            "label": "Play something",
-            "action": "post /autoq/dice",
-            "body": { "scope": "{settings.scope}", "onPress": "{settings.onPress}" },
-            "say": "{album} - {artist}"
-        },
-        {
-            "icon": "🎲",
-            "label": "Play something",
-            "action": "post /autoq/dice",
-            "body": { "scope": "{settings.scope}", "onPress": "{settings.onPress}" },
-            "say": "{album} - {artist}",
-            "placement": "overlay"
-        }
-    ],
-    "settings": [
-        { "key": "scope", "type": "options", "options": ["library", "unheard"], "default": "library", "description": "What it rolls over" },
-        { "key": "onPress", "type": "options", "options": ["play", "seed"], "default": "play", "description": "Play the album, or seed a station from it" }
-    ]
-}
-```
-
-Once a person approves it, `GET /charms/services` lists it, so it is a tile in the HUD’s Services drawer and a launcher on the desktop Charm Bar (its `overlay` entry), and it is also a button on the dashboard charm bar (its first entry, the same verb with no `placement`, which takes the charm’s own). A press posts `/autoq/dice` with `{ "scope", "onPress" }` from its settings, the route rolls an album, and the surface shows the charm’s `say` with the route’s `album` and `artist` filled in. `scope: unheard` rolls only an album none of whose tracks has a play count above zero; `onPress: seed` queues the album next and starts the radio from it instead of replacing the queue. The hub remembers the last roll itself, for every caller, so the next press rolls something else.
+MBXHub's own Dice (`dice`) is an in-box charm, not a registered one, like ARiA. One entry opens its page, `/pages/dice.html`, where the two dice settings live. Another, `post /autoq/dice`, is a Roll button that the dashboard posts itself, the way ARiA's entries post theirs: an in-box `post` entry needs no grant and sends no body, and the route then rolls with the hub's own dice settings. A registered charm reaches a hub route only through a verb, under the `verbs` grant, as described above.
 
 **A charm MBXHub ships.** A manifest inside the signed plugin that declares `scopes` is approved at first start with every scope it declares except one the operator banned or declined for it: nobody is asked to approve a charm MBXHub ships, the signed plugin is the approver. A charm from anyone else, yours included, still waits for a person to approve it. A shipped charm can be revoked or banned in the Charm Manager like any charm and stays that way across upgrades; after *Un-revoke* or *Unban* the next MusicBee start approves it again. An upgrade that changes it is approved on the start that brings it, a file somebody edited by hand is not approved, a hub id reset is followed by the same approval under the new id, and `POST /charms/register` for its id answers `409 ID_CLAIMED`. No charm the current build ships declares scopes.
 
