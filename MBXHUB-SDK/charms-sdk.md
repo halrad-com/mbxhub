@@ -2,7 +2,7 @@
 
 A **charm** is an extension of MBXHub. The ones that ship with it are pages we wrote; this document is how anyone writes one — how an application registers itself, what it may ask for, how a person grants it, and what MBXHub promises not to break. It is the companion to the [REST API](https://mbxhub.com/api.html) and [llms.txt](https://mbxhub.com/llms.txt), and it describes the inspected source behavior; this does not assert that every feature has been live verified.
 
-Originally written against **MBXHub 0.5.5.1**. Reconciled on 2026-09-07 against implementation revision `325ed35839b3fd3f3732dde4969fb28284111182`. The charm capabilities — verbs, the store and settings, with the dice as their worked example — were added on 2026-10-07 against implementation revision `8e61c23d1`. Your own hub serves the reference for the build you are actually
+Originally written against **MBXHub 0.5.5.1**. Reconciled on 2026-09-07 against implementation revision `325ed35839b3fd3f3732dde4969fb28284111182`. The charm capabilities — verbs, the store and settings — were added on 2026-10-07 against implementation revision `8e61c23d1`; the same day the hub's Dice became a plain charm page, and the worked example is now a charm of your own. Your own hub serves the reference for the build you are actually
 talking to at `/docs`, and a terse machine-readable copy at `/llms.txt`.
 
 **New here? Read [the integration guide](integration-guide.md) first** — how the pieces fit and the
@@ -221,7 +221,7 @@ Content-Type: application/json
 - **`restartRequired` lists what is registered but not yet on screen.** Those are the placements MusicBee itself hosts — `menu`, `node`, `tab`, `hotkey`, `status` — which MusicBee is handed when the plugin loads, so they appear at its **next start** rather than now. It is on every `200`, `[]` included, and absent from a refusal, where nothing was registered. Names come back spelled as your manifest spelled them, deduplicated case-insensitively with the first spelling kept. **It is not a diff:** registering the same entry again still lists it, because the answer describes the MusicBee session that is answering, not what changed since last time. A placement nothing hosts — `rail`, `rail-menu`, `window`, `overlay`, or a value this build does not know — is not listed, because claiming it waits on MusicBee would be a promise that never comes true.
 - **Registration is performed locally.** `POST /charms/register` is accepted only from the machine MBXHub runs on. This is not a policy that might loosen: a hub that could be enrolled from across the network is a hub anyone on the network can enroll themselves into.
 - **That is a rule about who registers you, not about where your code runs.** An `endpoint` charm answers from somewhere else by definition, and registers through something local acting on its behalf — its installer, its launcher, or a small local agent. What it *declares* is the address MBXHub calls; what must be *local* is the registration. An application with nothing local at all is not a registered charm; it is an unregistered caller — which keeps working, permanently.
-- **An `id` is claimed when its registration is approved on that hub.** A later registration of the same `id` from a different publisher identity is refused (`ID_CLAIMED`) rather than allowed to take it over, and the first record is unchanged. A `pending` id is not yet claimed, and a revoked one stays claimed, through a hub id reset too. An id MBXHub ships, such as `halrad.dice`, is never yours to register: it answers `409` `ID_CLAIMED`, because it ships with this hub. *(Releasing a claim from the Charm Manager is designed, not built — no verb does it yet.)*
+- **An `id` is claimed when its registration is approved on that hub.** A later registration of the same `id` from a different publisher identity is refused (`ID_CLAIMED`) rather than allowed to take it over, and the first record is unchanged. A `pending` id is not yet claimed, and a revoked one stays claimed, through a hub id reset too. An id MBXHub ships as a registered charm (one that declares `scopes`) is never yours to register: it answers `409` `ID_CLAIMED`, because it ships with this hub. *(Releasing a claim from the Charm Manager is designed, not built — no verb does it yet.)*
 - **An `id` must be publisher-namespaced**, and that is enforced: at least one dot, no path separators, no dot-segments, 128 characters at most, and letters, digits, `.`, `-` and `_` only. Choose a reverse-domain name you control and this never concerns you.
 
 ### Where your registration lives, and what an approval is
@@ -573,24 +573,24 @@ Declaring `settings[]` requires the `settings` scope (`SETTINGS_SCOPE_MISSING` o
 
 **How the person writes them.** On the web settings page or the Charm Manager row, which send `charm.<id>.<key>` to `PUT /system/config`. Values are judged strictly by JSON kind; an undeclared key is `400 CHARM_SETTING_UNDECLARED`, a value the setting does not accept is `400 CHARM_SETTING_INVALID`, both naming the keys, and nothing in that request is applied.
 
-### The worked example: the dice
+### The worked example
 
-MBXHub ships one charm built this way, `halrad.dice`. This is its manifest, as shipped:
+A charm of your own that rolls an album with all three capabilities. No charm MBXHub ships is built this way: the hub's own Dice (`halrad.dice`) is a plain charm whose button opens a page, `/pages/dice.html`, and its two settings live on that page.
 
 ```json
 {
-    "id": "halrad.dice",
+    "id": "com.example.roll",
     "schemaVersion": 2,
-    "publisher": "halrad",
+    "publisher": "Example",
     "version": "1.0.0",
     "kind": "endpoint",
-    "label": "Dice",
+    "label": "Roll",
     "icon": "🎲",
     "scopes": ["verbs", "store", "settings"],
     "scopeReasons": {
         "verbs": "Plays a random album when pressed.",
-        "store": "Remembers the last roll so the next one differs.",
-        "settings": "Chooses what the dice rolls over and what a press does."
+        "store": "Keeps a document of its own.",
+        "settings": "Chooses what it rolls over and what a press does."
     },
     "expand": [
         {
@@ -610,17 +610,15 @@ MBXHub ships one charm built this way, `halrad.dice`. This is its manifest, as s
         }
     ],
     "settings": [
-        { "key": "scope", "type": "options", "options": ["library", "unheard"], "default": "library", "description": "What the dice rolls over" },
+        { "key": "scope", "type": "options", "options": ["library", "unheard"], "default": "library", "description": "What it rolls over" },
         { "key": "onPress", "type": "options", "options": ["play", "seed"], "default": "play", "description": "Play the album, or seed a station from it" }
     ]
 }
 ```
 
-**MBXHub ships `halrad.dice.json` and approves it at first start with its three scopes, because its manifest is inside the signed plugin.** Nobody is asked to approve a charm MBXHub ships; the signed plugin is the approver, and it grants every scope the dice declares except one the operator banned or declined for it. A charm from anyone else, yours included, still waits for a person to approve it.
+Once a person approves it, `GET /charms/services` lists it, so it is a tile in the HUD’s Services drawer and a launcher on the desktop Charm Bar (its `overlay` entry), and it is also a button on the dashboard charm bar (its first entry, the same verb with no `placement`, which takes the charm’s own). A press posts `/autoq/dice` with `{ "scope", "onPress" }` from its settings, the route rolls an album, and the surface shows the charm’s `say` with the route’s `album` and `artist` filled in. `scope: unheard` rolls only an album none of whose tracks has a play count above zero; `onPress: seed` queues the album next and starts the radio from it instead of replacing the queue. The hub remembers the last roll itself, for every caller, so the next press rolls something else.
 
-From the first start `GET /charms/services` lists it, so it is a tile in the HUD’s Services drawer and a launcher on the desktop Charm Bar (its `overlay` entry), and it is also a button on the dashboard charm bar (its first entry, the same verb with no `placement`, which takes the charm’s own). A press posts `/autoq/dice` with `{ "scope", "onPress" }` from its settings, the route rolls an album, and the surface shows the dice’s `say` with the route’s `album` and `artist` filled in. `scope: unheard` rolls only an album none of whose tracks has a play count above zero; `onPress: seed` queues the album next and starts the radio from it instead of replacing the queue. The last roll is kept in the dice’s own store as `lastAlbum`, while it holds `store`, so the next press rolls something else.
-
-**You can Revoke it in the Charm Manager like any charm; it stays revoked across upgrades.** *Ban this charm* works on it too. While it is revoked or banned it is not drawn and a press answers `403 LAUNCH_REFUSED` naming why; after *Un-revoke* or *Unban*, the next MusicBee start approves it again. **An upgrade that changes it is approved on the start that brings it:** the seeder replaces the dice’s manifest file like every other shipped charm, and its record is stamped over the new bytes in the same start. A dice file somebody edited by hand is not the file the build ships, so the signed plugin does not approve it. **A hub id reset** (resetting the network setup) is followed by the same approval under the new id at the next start, with the operator’s bans and declines kept. And `halrad.dice` is not an id anyone else can register: `POST /charms/register` for it answers `409 ID_CLAIMED`, because it ships with this hub.
+**A charm MBXHub ships.** A manifest inside the signed plugin that declares `scopes` is approved at first start with every scope it declares except one the operator banned or declined for it: nobody is asked to approve a charm MBXHub ships, the signed plugin is the approver. A charm from anyone else, yours included, still waits for a person to approve it. A shipped charm can be revoked or banned in the Charm Manager like any charm and stays that way across upgrades; after *Un-revoke* or *Unban* the next MusicBee start approves it again. An upgrade that changes it is approved on the start that brings it, a file somebody edited by hand is not approved, a hub id reset is followed by the same approval under the new id, and `POST /charms/register` for its id answers `409 ID_CLAIMED`. No charm the current build ships declares scopes.
 
 ## Trust — it sets the noise, never the capability
 
@@ -677,9 +675,9 @@ The documentation reconciliation ran 270 targeted Release tests, all passing, co
 
 Still outstanding: a real MusicBee Tools-menu click, a launch on an install with a narrowed allow-list, page activation forwarding in a browser, and long wall-clock ticket survival. The internal implementation ledger owns the detailed evidence inventory.
 
-The verbs, store and settings section was written from the source and its automated tests at `8e61c23d1`. Not yet observed on a running install: the dice approved in the Charm Manager and pressed from the HUD, its settings drawn on the web settings page, and its capture replayed against a build that carries the store route.
+The verbs, store and settings section was written from the source and its automated tests at `8e61c23d1`. Not yet observed on a running install: a charm with all three scopes approved in the Charm Manager and pressed from the HUD, its settings drawn on the web settings page, and its store opened on a build that carries the store route.
 
-Where a registration lives, approvals as stamps over the manifest bytes, the revoked and ban lists, and the dice approved by the signed plugin were written from the source and its automated tests at `601668fa4`. Not yet observed on a running install: an upgrade from a build that kept the registration in the manifest file, the Charm Manager’s revoked and banned section, and the dice approved at first start on a live hub.
+Where a registration lives, approvals as stamps over the manifest bytes, the revoked and ban lists, and a shipped charm approved by the signed plugin were written from the source and its automated tests at `601668fa4`. Not yet observed on a running install: an upgrade from a build that kept the registration in the manifest file, the Charm Manager’s revoked and banned section, and a shipped charm approved at first start on a live hub (none ships with scopes now).
 
 Top-level placement shorthand, source-driven rendering, MusicBee doors other than the menu, no-surface declaration, certificate-renewal continuity, and endpoint-reach presentation remain unimplemented. The existing Shell pop-out and HUD launch tile do not imply those features exist.
 
