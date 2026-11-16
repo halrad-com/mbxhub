@@ -79,3 +79,14 @@ For certificate rotation, add the successor **SHA-256** certificate hash alongsi
 Prepare actual artifacts and installation mechanics before adding a manifest and catalog entry, and include the manifest as an `EmbeddedResource` in the App project. The current engine installs files; it does not register MSIX packages or run installers. General `update` acts on installed/interrupted packages; a new advertised member requires explicit selection. MusicBee update sourcing/delivery, Game Bar packaging and third-party hosting remain separate operator decisions.
 
 See README for the command and exit-code contract. Remote telemetry remains disabled; diagnostics are local.
+
+
+## Stable/Preview carrier and installer window (November 2026)
+
+The app embeds `Embedded/releases.json`, containing channel catalogs and exact version manifests. Promotion's `validate-feed` command verifies **both** channel catalogs and payloads before staging. There is still one client self-update marker, `mbxdist/latest.txt`; package channel selection does not select a different client stream.
+
+The current core payloads are `mb_MBXHub.dll` and `MBXHub.exe`, both placed together in MusicBee's Plugins folder. The local channel records identify Stable 0.5.5.3 and Preview 0.5.5.4. Their resource URLs are `core/<version>/<filename>` relative to the configured feed. These paths are not asserted to exist on the public feed. Stage copies of the exact signed files at these paths and validate before any signing or publication step.
+
+For a disposable GUI test, use `mbxdist.exe gui --config <absolute-test-state.json> --feed <test-http-url> --no-self-update`. Browse to a disposable folder, verify both available versions, install Stable, switch to Preview, then deliberately return to Stable. Record versions, signatures, hashes, progress, pending behavior, and exit/result evidence. Do not use the operator's real MusicBee installation for this test.
+
+This change has not been built or executed. Build/test/publish commands require explicit operator authorization and shared-output coordination. No signing, deployment, or remote publication was performed.

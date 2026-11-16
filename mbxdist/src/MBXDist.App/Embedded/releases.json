@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "channels": {
+    "stable": {
+      "schemaVersion": 1,
+      "packages": [
+        {
+          "id": "halrad.mbxhub.core",
+          "version": "0.5.5.3"
+        }
+      ]
+    },
+    "preview": {
+      "schemaVersion": 1,
+      "packages": [
+        {
+          "id": "halrad.mbxhub.core",
+          "version": "0.5.5.4"
+        }
+      ]
+    }
+  },
+  "manifests": [
+    {
+      "id": "halrad.mbxhub.core",
+      "version": "0.5.5.3",
+      "displayName": "MBXHub",
+      "dependencies": [],
+      "resources": [
+        {
+          "filename": "mb_MBXHub.dll",
+          "url": "core/0.5.5.3/mb_MBXHub.dll",
+          "sha256": "548d799ba77e79abffea5249e86c6cb815979611150a77a230ac020f2426fb66",
+          "size": 13633480,
+          "authenticode": true,
+          "locked": true,
+          "target": {
+            "root": "musicbee-plugins",
+            "path": "mb_MBXHub.dll"
+          }
+        },
+        {
+          "filename": "MBXHub.exe",
+          "url": "core/0.5.5.3/MBXHub.exe",
+          "sha256": "0cff3421b30bd58cb013d07e3715d63c2904fef71e7e8da4889a93c24e06429e",
+          "size": 4302784,
+          "authenticode": true,
+          "locked": true,
+          "target": {
+            "root": "musicbee-plugins",
+            "path": "MBXHub.exe"
+          }
+        }
+      ]
+    },
+    {
+      "id": "halrad.mbxhub.core",
+      "version": "0.5.5.4",
+      "displayName": "MBXHub",
+      "dependencies": [],
+      "resources": [
+        {
+          "filename": "mb_MBXHub.dll",
+          "url": "core/0.5.5.4/mb_MBXHub.dll",
+          "sha256": "0ea32770207b3a21ec1a19801a3fcdb70e0bcf1a1196bf6f8f0e6b5630c87a46",
+          "size": 14693320,
+          "authenticode": true,
+          "locked": true,
+          "target": {
+            "root": "musicbee-plugins",
+            "path": "mb_MBXHub.dll"
+          }
+        },
+        {
+          "filename": "MBXHub.exe",
+          "url": "core/0.5.5.4/MBXHub.exe",
+          "sha256": "9f8665320ab11f5ed79e72abf03426653e56747b2a478327b809076c131cb32b",
+          "size": 4310976,
+          "authenticode": true,
+          "locked": true,
+          "target": {
+            "root": "musicbee-plugins",
+            "path": "MBXHub.exe"
+          }
+        }
+      ]
+    }
+  ]
+}

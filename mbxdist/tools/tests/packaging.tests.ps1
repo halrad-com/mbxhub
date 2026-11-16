@@ -274,8 +274,8 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $feedRoot "sample\1.2.3"))) "zero-byte input left a destination"
     }
 
-    Test-Case "promotion rejects placeholder embedded hashes before staging" {
-        $caseRoot = New-CaseRoot "promote-placeholder"
+    Test-Case "promotion rejects missing channel payloads before staging" {
+        $caseRoot = New-CaseRoot "promote-missing-channel"
         $feedRoot = Join-Path $caseRoot "feed"
         New-Item -ItemType Directory -Path $feedRoot | Out-Null
 
@@ -286,8 +286,8 @@ try {
             OfflineRestoreSource = $offlineSource
         }
 
-        Assert-True ($result.ExitCode -ne 0) "promotion accepted placeholder embedded release metadata"
-        Assert-True ($result.Output -match 'placeholder') "promotion failed for the wrong reason: $($result.Output)"
+        Assert-True ($result.ExitCode -ne 0) "promotion accepted missing channel payloads"
+        Assert-True ($result.Output -match 'file missing') "promotion failed for the wrong reason: $($result.Output)"
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $feedRoot "mbxdist\$appVersion"))) "promotion staged a version despite invalid metadata"
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $feedRoot "mbxdist\latest.txt"))) "promotion wrote the marker despite invalid metadata"
     }

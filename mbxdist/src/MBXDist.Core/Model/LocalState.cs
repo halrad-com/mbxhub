@@ -3,6 +3,9 @@ namespace MBXDist.Core.Model;
 public sealed class LocalState
 {
     public int SchemaVersion { get; set; } = 1;
+    public ReleaseChannel Channel { get; set; } = ReleaseChannel.Stable;
+    public bool PendingSwitch { get; set; }
+    public ReleaseChannel? PendingChannel { get; set; }
     public string ClientId { get; set; } = "";
     public Dictionary<string, string> TargetRoots { get; set; } = new();
     public Dictionary<string, PackageState> Packages { get; set; } = new();

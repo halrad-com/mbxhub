@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
     <TargetFramework>net8.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -19,11 +20,15 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\MBXDist.Core\MBXDist.Core.csproj" />
     <ProjectReference Include="..\MBXDist.Platform.Windows\MBXDist.Platform.Windows.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Embedded\catalog.json" />
-    <EmbeddedResource Include="Embedded\manifests.halrad.mbxhub.core.json" />
+    <EmbeddedResource Include="Embedded\releases.json" />
+    <EmbeddedResource Include="Assets\mbxhub-512.png" />
   </ItemGroup>
 </Project>

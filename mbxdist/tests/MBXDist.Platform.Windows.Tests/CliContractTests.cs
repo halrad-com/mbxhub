@@ -59,7 +59,7 @@ public class CliContractTests : IDisposable
     }
 
     [Fact]
-    public async Task Placeholder_embedded_feed_is_refused_before_installation()
+    public async Task Missing_channel_payloads_are_refused_before_installation()
     {
         var result = await Run("validate-feed", "--feed-root", _dir, "--json");
         Assert.Equal(30, result.Code);

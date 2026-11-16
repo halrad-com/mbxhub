@@ -20,7 +20,7 @@ public sealed class StateStore
     {
         var state = JsonSerializer.Deserialize<LocalState>(File.ReadAllText(path), FeedJson.Options)
             ?? throw new InvalidDataException("state is null");
-        if (state.SchemaVersion != 1 || state.Packages is null || state.TargetRoots is null || state.InProgress is null)
+        if (state.SchemaVersion != 1 || !Enum.IsDefined(state.Channel) || (state.PendingChannel is not null && !Enum.IsDefined(state.PendingChannel.Value)) || state.Packages is null || state.TargetRoots is null || state.InProgress is null)
             throw new InvalidDataException("unsupported or malformed state");
         return state;
     }

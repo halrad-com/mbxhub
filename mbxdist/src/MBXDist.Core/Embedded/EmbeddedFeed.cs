@@ -19,6 +19,15 @@ public sealed class EmbeddedFeed
         _manifestPrefixToken = manifestResourcePrefix;
     }
 
+    public ReleaseIndex LoadReleaseIndex()
+    {
+        using var stream = OpenBySuffix("releases.json");
+        var index = JsonSerializer.Deserialize<ReleaseIndex>(stream, FeedJson.Options)
+            ?? throw new InvalidDataException("release index is null");
+        index.Validate();
+        return index;
+    }
+
     public Catalog LoadCatalog()
     {
         using var s = OpenBySuffix(_catalogSuffix);
@@ -37,9 +46,9 @@ public sealed class EmbeddedFeed
 
     private Stream OpenBySuffix(string suffix)
     {
-        var name = _asm.GetManifestResourceNames()
-            .FirstOrDefault(n => n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-            ?? throw new FileNotFoundException($"no embedded resource ending with '{suffix}'");
+        var names = _asm.GetManifestResourceNames().Where(n => n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (names.Length != 1) throw new InvalidDataException($"missing or ambiguous embedded resource '{suffix}'");
+        var name = names[0];
         return _asm.GetManifestResourceStream(name)
                ?? throw new FileNotFoundException($"embedded resource stream null for '{name}'");
     }
