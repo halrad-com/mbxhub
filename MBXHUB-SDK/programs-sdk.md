@@ -114,7 +114,7 @@ Each page is the page of a [charm](charms-sdk.md): `id` is the charm's id, `titl
 | `routes` | The address prefixes the program answers behind. It describes; it grants nothing and registers nothing. |
 | `settingsCategory` | The settings category its settings are in. Left out when it has none. |
 
-`canStart` says what the hub can do, not what the caller may do. Starting a program is a separate request with its own permission; your hub's `/docs` lists the route for each program that has one.
+`canStart` says what the hub can do, not what the caller may do. Starting a program is a separate request with its own permission; see "Starting a program" below.
 
 ## Opening a program
 
@@ -128,6 +128,46 @@ To open a program for a person:
 Whether the program is running is a separate question from whether its page opens. The hub serves the page either way.
 
 To build a menu, show one item for each entry that is `installed` and has a `home`, in the order of the list, with `title` as its text. Read the list again when you connect; do not keep an old one as the truth for a new hub or a new build.
+
+## Starting a program
+
+A program whose `canStart` is `true` can be started by name. Ask first, then start.
+
+```
+GET /system/programs/{name}/start
+```
+
+`name` is the entry's `name`, spelled exactly as the list gives it. The answer is three facts:
+
+```json
+{ "may": true, "running": false, "canStart": true }
+```
+
+| Member | Meaning |
+|---|---|
+| `may` | This caller may start programs on this hub. |
+| `running` | The program runs now. |
+| `canStart` | The hub knows how to start this program when asked. |
+
+Asking starts nothing. Offer a start button only when `may` and `canStart` are `true` and `running` is `false`. A name the hub does not have is a `404`.
+
+```
+POST /system/programs/{name}/start
+```
+
+Send no body; one that is sent is not read. The name is all a caller gives. Which file is run, and with which arguments, is the hub's own knowledge and cannot be set by a request.
+
+| Answer | Meaning |
+|---|---|
+| `200` `{ "running": true }` | The program runs. Also the answer when it already ran. |
+| `403` | This caller may not start programs on this hub. The answer does not depend on the name. |
+| `404` `NOT_FOUND` | The hub has no program by that name. |
+| `409` `CANNOT_START` | The hub does not start this program on demand. |
+| `503` `NOT_STARTED` | It was asked to start and did not. The message says why; show it to the person. |
+
+A caller may not start programs while the hub is in read-only mode, with a read-only key, from another computer when the hub's access profile is Shared LAN, or at a party unless it is the DJ. From another computer on a Shared LAN the `GET` is refused too. The `403` carries the code of the rule that refused, so show its message and do not test for one code.
+
+After a `200`, read the list again when you need the program's state. `running` on this route and `running` in the list can differ for a moment while the hub is asking a program a question; treat the list as what to show and this route as what to ask before starting.
 
 ## What the list is not
 
