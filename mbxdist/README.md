@@ -76,7 +76,3 @@ dotnet test MBXDist.sln -c Release
 Core tests cover the engine; Windows tests cover command parsing, executable invocation, handoff, and the update/verify/repair lifecycle. Synthetic feed tests isolate signing from installation behavior. The real positive signature test requires `MBXDIST_SIGNED_FIXTURE` and `MBXDIST_SIGNED_THUMBPRINT` (SHA-256); without them it is skipped. Passing synthetic tests is not proof of a signed public release.
 
 See [PLAYBOOK.md](PLAYBOOK.md) for artifact publishing, promotion, signing and release checks. No package is added merely by making it visible in the catalog: the user selects what to install.
-
-## November channel/window implementation verification
-
-Edited but not built. New channel and window behavior tests are authored but have not been run. September build/test results do not verify these changes. Release build, automated suites, manual window checks, and real signed package installation remain required.
