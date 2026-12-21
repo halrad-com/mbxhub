@@ -44,6 +44,7 @@ The tests that keep them apart: if it changes what evidence can be gathered abou
 | `rail` | Rendered; default charm placement | No |
 | `rail-menu` | Rendered; charm-level `display: action-menu` | No |
 | `menu` | Tools → MBXHub; click re-reads eligibility and delivers by kind | Yes |
+| `track` | The menus a track is right-clicked in: MBXHub’s entry in MusicBee’s track menu, and the AutoQ Workbench list. The hub performs the entry for the selected track | Yes for MusicBee’s menu; the Workbench list needs none |
 | `overlay` | HUD launch button only; requires a `launch` target, or a verb and the `verbs` grant | No |
 | `window` | Named; placement-driven rendering not implemented. Shell pop-out is separate | No |
 | `node` / `tab` | Named; no MusicBee surface implemented | Listed in `restartRequired`; a restart does not implement them |
@@ -218,7 +219,7 @@ Content-Type: application/json
 - **A changed manifest is an update, and that is every release you ship.** Same `id`, new `version`, new entries, a new scope: your manifest file is replaced and the hub’s record beside it survives — the `charmId`, the time you first registered, and anything recorded against you. **An approval does not survive changed bytes:** it is a stamp over the manifest file, so any change, a new `version` included, sends an approved charm back to waiting for Approve (see *Registering again, after a person approves you*). A **newly requested** scope is not granted by the update; it is asked for at the next opportunity. A scope you stop requesting is released — the granted set is intersected with what the manifest still asks for. Declines and bans are not pruned that way: a grant is released when you stop asking, but a no is not yours to withdraw by shipping a version that omits the scope.
 - **`pending` is not degraded.** While a person has not yet approved you, every call you could make before registering behaves identically. Pending costs you nothing.
 - **`apiVersion` comes back on the first call**, so you learn what you are talking to at the moment you introduce yourself. It comes back on a refusal too: a caller that cannot register still needs to know which contract just refused it.
-- **`restartRequired` lists what is registered but not yet on screen.** Those are the placements MusicBee itself hosts — `menu`, `node`, `tab`, `hotkey`, `status` — which MusicBee is handed when the plugin loads, so they appear at its **next start** rather than now. It is on every `200`, `[]` included, and absent from a refusal, where nothing was registered. Names come back spelled as your manifest spelled them, deduplicated case-insensitively with the first spelling kept. **It is not a diff:** registering the same entry again still lists it, because the answer describes the MusicBee session that is answering, not what changed since last time. A placement nothing hosts — `rail`, `rail-menu`, `window`, `overlay`, or a value this build does not know — is not listed, because claiming it waits on MusicBee would be a promise that never comes true.
+- **`restartRequired` lists what is registered but not yet on screen.** Those are the placements MusicBee itself hosts — `menu`, `track`, `node`, `tab`, `hotkey`, `status` — which MusicBee is handed when the plugin loads, so they appear at its **next start** rather than now. It is on every `200`, `[]` included, and absent from a refusal, where nothing was registered. Names come back spelled as your manifest spelled them, deduplicated case-insensitively with the first spelling kept. **It is not a diff:** registering the same entry again still lists it, because the answer describes the MusicBee session that is answering, not what changed since last time. A placement nothing hosts — `rail`, `rail-menu`, `window`, `overlay`, or a value this build does not know — is not listed, because claiming it waits on MusicBee would be a promise that never comes true.
 - **Registration is performed locally.** `POST /charms/register` is accepted only from the machine MBXHub runs on. This is not a policy that might loosen: a hub that could be enrolled from across the network is a hub anyone on the network can enroll themselves into.
 - **That is a rule about who registers you, not about where your code runs.** An `endpoint` charm answers from somewhere else by definition, and registers through something local acting on its behalf — its installer, its launcher, or a small local agent. What it *declares* is the address MBXHub calls; what must be *local* is the registration. An application with nothing local at all is not a registered charm; it is an unregistered caller — which keeps working, permanently.
 - **An `id` is claimed when its registration is approved on that hub.** A later registration of the same `id` from a different publisher identity is refused (`ID_CLAIMED`) rather than allowed to take it over, and the first record is unchanged. A `pending` id is not yet claimed, and a revoked one stays claimed, through a hub id reset too. An id MBXHub ships as a registered charm (one that declares `scopes`) is never yours to register: it answers `409` `ID_CLAIMED`, because it ships with this hub. *(Releasing a claim from the Charm Manager is designed, not built — no verb does it yet.)*
@@ -475,6 +476,31 @@ the hub does not wait for a window.
 
 **The status is re-checked at the click**, against the charm as it is on disk at that moment, so a charm revoked after the menu was built is refused when its item is clicked and the reason is logged. MusicBee has no API for removing a menu item, so the item stays visible until MusicBee next starts — what is gated is the click, not the drawing. A click that passes delivers the activation by your kind, and starts your `launch` target as well when the entry’s action is the bare `launch` verb.
 
+### The `track` placement
+
+**A `track` entry is a line in the menus a track is right-clicked in.** There are two: the **MBXHub** entry in MusicBee’s own track right-click menu, and the right-click menu of the AutoQ Workbench’s list. One declaration puts the entry in both, under the same label. MusicBee’s menu is built when the plugin loads, so the entry appears there at MusicBee’s next start, and it is also listed as a MusicBee command under its label in **Preferences → Hotkeys**. The Workbench list reads the charms each time its menu opens, so the entry is there at once.
+
+```json
+{"id":"com.example.notes","schemaVersion":2,"label":"Notes","publisher":"Example","version":"1.0","scopes":[],"scopeReasons":{},
+ "expand":[
+  {"label":"Notes","action":"webapp /pages/notes.html"},
+  {"label":"Notes for this track","placement":"track","action":"webapp /pages/notes.html"},
+  {"label":"Show file","placement":"track","action":"explorer"}
+ ]}
+```
+
+**A track entry’s action is one of three, and the hub performs it for one track — the first selected.**
+
+| Action | What the hub does |
+| --- | --- |
+| `webapp <path>` | opens that hub page in the default browser with `?file=<the track’s file path, URL-escaped>` appended. The path starts with one `/` and carries no query, fragment, backslash, space or `..` |
+| `locate` | opens a MusicBee library tab filtered to the track’s artist and title |
+| `explorer` | opens Windows Explorer with the track’s file selected |
+
+An entry with any other action — `launch`, `post`, a URL — is left off both menus and named in the hub log; the rest of the charm works. A track entry starts no program of yours and sends no `CharmActivated`: the hub does the whole thing, so the entry needs no scope. Your page reads the track with `new URLSearchParams(location.search).get('file')` and can ask `GET /library/file/<path>` for its tags.
+
+**The order is fixed.** Send to AutoQ comes first in MusicBee’s menu, then Track Info, then Friends of, then every other charm in the order its file is read, each charm’s entries in `expand[]` order. The line reads the entry’s `label`, or the charm’s `label` when the entry has none. Eligibility is the `menu` rule above, and the charm is read again at the click: one that is no longer eligible, or no longer declares the entry, is refused and the reason is logged. The operator can remove the whole MBXHub entry from MusicBee’s menu with the `disableTrackMenu` setting.
+
 ### Delivery — how an activation reaches you
 
 **Delivery is part of the contract.** A menu item whose click reaches nothing is worse than no menu item. When a person activates a surface you registered, the event is delivered to you the way your kind is reached, and registering a surface and receiving its events are one feature, not two. The event is `CharmActivated`, and its payload is the same either way:
@@ -638,7 +664,7 @@ The verbs, store and settings section was written from the source and its automa
 
 Where a registration lives, approvals as stamps over the manifest bytes, the revoked and ban lists, and a shipped charm approved by the signed plugin were written from the source and its automated tests at `601668fa4`. Not yet observed on a running install: an upgrade from a build that kept the registration in the manifest file, the Charm Manager’s revoked and banned section, and a shipped charm approved at first start on a live hub (none ships with scopes now).
 
-Top-level placement shorthand, source-driven rendering, MusicBee doors other than the menu, no-surface declaration, certificate-renewal continuity, and endpoint-reach presentation remain unimplemented. The existing Shell pop-out and HUD launch tile do not imply those features exist.
+Top-level placement shorthand, source-driven rendering, MusicBee doors other than the Tools menu and the track menus, no-surface declaration, certificate-renewal continuity, and endpoint-reach presentation remain unimplemented. The existing Shell pop-out and HUD launch tile do not imply those features exist.
 
 ## Telling us it is wrong
 

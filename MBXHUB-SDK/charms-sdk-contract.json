@@ -185,6 +185,11 @@
         "Yes"
       ],
       [
+        "`track`",
+        "The menus a track is right-clicked in: MBXHub’s entry in MusicBee’s track menu, and the AutoQ Workbench list. The hub performs the entry for the selected track",
+        "Yes for MusicBee’s menu; the Workbench list needs none"
+      ],
+      [
         "`overlay`",
         "HUD launch button only; requires a `launch` target, or a verb and the `verbs` grant",
         "No"
