@@ -499,7 +499,7 @@ the hub does not wait for a window.
 
 An entry with any other action — `launch`, `post`, a URL — is left off both menus and named in the hub log; the rest of the charm works. A track entry starts no program of yours and sends no `CharmActivated`: the hub does the whole thing, so the entry needs no scope. Your page reads the track with `new URLSearchParams(location.search).get('file')` and can ask `GET /library/file/<path>` for its tags.
 
-**The order is fixed.** Send to AutoQ comes first in MusicBee’s menu, then Track Info, then Friends of, then every other charm in the order its file is read, each charm’s entries in `expand[]` order. The line reads the entry’s `label`, or the charm’s `label` when the entry has none. Eligibility is the `menu` rule above, and the charm is read again at the click: one that is no longer eligible, or no longer declares the entry, is refused and the reason is logged. The operator can remove the whole MBXHub entry from MusicBee’s menu with the `disableTrackMenu` setting.
+**The order is fixed.** Send to AutoQ comes first in MusicBee’s menu, then Track Info, then Friends of (those two are MBXGO’s, and are there only where MBXGO is installed), then every other charm in the order its file is read, each charm’s entries in `expand[]` order. The line reads the entry’s `label`, or the charm’s `label` when the entry has none. Eligibility is the `menu` rule above, and the charm is read again at the click: one that is no longer eligible, or no longer declares the entry, is refused and the reason is logged. The operator can remove the whole MBXHub entry from MusicBee’s menu with the `disableTrackMenu` setting.
 
 ### Delivery — how an activation reaches you
 
