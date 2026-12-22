@@ -1,13 +1,97 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using MBXDist.Core.Model;
+using MBXDist.Core.Net;
 using MBXDist.Core.Versioning;
+using System.Globalization;
 namespace MBXDist.App;
 
 public sealed class InstallerPresenter
 {
+    public const string Peer = "Peer (Local network)";
+    public const string Internal = "Internal (Folder)";
+
+    public static object? InitialSource(ReleaseIndex releases, LocalState state, ReleaseChannel? requested)
+    {
+        if (requested is null && state.Replication is { } saved)
+            return saved.Folder is null ? Peer : Internal;
+        var channel = requested ?? state.PendingChannel ?? state.Channel;
+        return releases.Channels.ContainsKey(channel) ? channel : null;
+    }
+
+    public static DiscoveredHub? PreferredHub(IEnumerable<DiscoveredHub> hubs, string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        var matches = hubs.Where(h => string.Equals(h.HubId, id, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 && !matches[0].Conflict ? matches[0] : null;
+    }
+
+    public static bool VisibleHub(DiscoveredHub hub, bool sharingOnly) => !sharingOnly || hub.Advertised;
+
+    public static string PeerStatus(DiscoveredHub hub, bool inventoryValidated)
+        => hub.Advertised && inventoryValidated ? "Available" : hub.Status;
+
+    public static (string Column, string Details) TrueDat(DiscoveredHub hub, DateTimeOffset now)
+    {
+        if (hub.Scan is not { } data) return (hub.ScanStatus, hub.ScanStatus);
+        if (!data.Ready) return (data.Freshness == "Scanning" ? "Scanning" : "Not ready", "No published data yet");
+        static string Count(long n) => n.ToString("N0", CultureInfo.InvariantCulture);
+        var source = data.Source switch { "store" => "Store", "catalog" => "Catalog", _ => "Source unknown" };
+        var scanned = data.ScannedTracks is long n ? Count(n) : "Unknown";
+        var total = data.TotalTracks is long m ? Count(m) : "unknown";
+        var column = data.ScannedTracks is null ? "Count unknown" : $"{scanned} scanned";
+        var details = $"{source} · {scanned} of {total} tracks scanned · {data.Freshness}";
+        if (data.ScanKind == "scan-list") details += " · partial scan";
+        if (data.ScanFinishedUtc is not { } finish)
+            return ($"{column} · {data.Freshness}", $"{details} · Scan time unknown");
+
+        var elapsed = now - finish;
+        var age = elapsed.TotalDays >= 1 ? $"{elapsed.Days} day{(elapsed.Days == 1 ? "" : "s")} ago"
+            : elapsed.TotalHours >= 1 ? $"{elapsed.Hours} hr ago"
+            : elapsed.TotalMinutes >= 1 ? $"{elapsed.Minutes} min ago" : "just now";
+        var summary = elapsed < TimeSpan.Zero || data.Freshness != "Current" ? data.Freshness : age;
+        if (elapsed >= TimeSpan.Zero) details += $" · {age}";
+        var local = finish.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
+        return ($"{column} · {summary}", $"{details} · {local}");
+    }
+
+    // Review numbers belong to this window. A result from an old source can never arm Apply.
+    private int _revision;
+    private bool _canApply;
+    public bool Busy { get; private set; }
+
+    public int BeginReview() { _canApply = false; return ++_revision; }
+    public bool CurrentReview(int revision) => !Busy && revision == _revision;
+    public bool AcceptReview(int revision, bool hasChanges, string? blocker = null)
+    {
+        if (!CurrentReview(revision)) return false;
+        return _canApply = hasChanges && blocker is null;
+    }
+
+    public bool TryBeginApply(bool resumePending = false)
+        => (_canApply || resumePending) && TryBeginOperation();
+
+    public bool TryBeginOperation()
+    {
+        if (Busy) return false;
+        BeginReview();
+        Busy = true;
+        return true;
+    }
+
+    public void EndApply() => Busy = false;
+
+    public string SourceFolder { get; private set; } = "";
+    public void SelectSourceFolder(string? folder) { if (folder is not null) SourceFolder = folder; }
     public string Destination { get; private set; } = "";
     public void SelectFolder(string? folder) { if (folder is not null) Destination = folder; }
+    public static string PublishedSwitchNotice(ReplicationState local, InstallPlan plan)
+    {
+        var current = local.Components.FirstOrDefault(c => c.Id == "hub")?.ProductVersion ?? plan.InstalledVersion ?? "unknown";
+        return $"Switch from {local.Name} ({current}) to {plan.Request.Channel} v{plan.TargetVersion} in {plan.Request.Destination}?"
+            + "\n\nThis replaces the local source preference. The published build may be a downgrade.";
+    }
+
     public static string ActionLabel(string? installed, string target, ReleaseChannel channel)
         => $"{(installed is not null && PackageVersion.Parse(installed).CompareTo(PackageVersion.Parse(target)) < 0 ? "Update to" : "Install")} {channel} v{target}";
     public static string? ValidateDestination(string path)

@@ -1,0 +1,299 @@
+using System.Drawing;
+using System.Net;
+using System.Windows.Forms;
+using MBXDist.Core.Model;
+using MBXDist.Core.Net;
+
+namespace MBXDist.App;
+
+public sealed partial class InstallerForm
+{
+    private readonly Button _scanAgain = new() { Text = "Scan &again", AutoSize = true };
+    private readonly CheckBox _sharingOnly = new() { Text = "S&haring only", AutoSize = true, Margin = new Padding(10, 6, 6, 3) };
+    private readonly Button _browseSource = new() { Text = "Browse for &folder…", AutoSize = true };
+    private readonly Label _sourcePath = Note("Source folder");
+    private readonly Label _details = Note("Running build and TrueDat results");
+    private readonly ListView _hubs = new()
+    {
+        View = View.Details, MultiSelect = false, FullRowSelect = true, HideSelection = false, HeaderStyle = ColumnHeaderStyle.Nonclickable,
+        Dock = DockStyle.Top, Height = 132, AccessibleName = "Advertised Hubs"
+    };
+    private readonly FlowLayoutPanel _choices = new() { AutoSize = true, Dock = DockStyle.Top };
+    private readonly CheckBox _cast = new() { Text = "MBX&Cast", AutoSize = true };
+    private readonly CheckBox _go = new() { Text = "MBX&Go", AutoSize = true };
+    private readonly DataGridView _components = new()
+    {
+        AccessibleName = "Installed and offered files", Height = 201, Dock = DockStyle.Top,
+        RowHeadersVisible = false, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+        AllowUserToResizeRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+        AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+        BackgroundColor = SystemColors.Window, MultiSelect = false
+    };
+
+    private readonly HubDiscovery _discovery = new();
+    private readonly Dictionary<Uri, DiscoveredHub> _found = new();
+    private readonly HashSet<Uri> _validated = new();
+    private CancellationTokenSource? _scan;
+    private ReplicationPlan? _replication;
+    private bool _redrawing;
+    private bool IsPeer => _sources.SelectedItem is InstallerPresenter.Peer;
+    private DiscoveredHub? Selection => _hubs.SelectedItems.Count == 1 ? _hubs.SelectedItems[0].Tag as DiscoveredHub : null;
+
+    private void AddPeerControls()
+    {
+        _hubs.Columns.Add("Hub", 138);
+        _hubs.Columns.Add("Address", 166);
+        _hubs.Columns.Add("Running", 162);
+        _hubs.Columns.Add("Peer Distribution", 164);
+        _hubs.Columns.Add("TrueDat", 256);
+        Row(_hubs);
+        Row(_details);
+        Row(_sourcePath);
+        _choices.Controls.AddRange([new Label { Text = "MBXHub + Shell", AutoSize = true, Margin = new Padding(3, 4, 14, 3) }, _cast, _go]);
+        Row(_choices);
+        _components.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+        _components.DefaultCellStyle.Padding = new Padding(3, 1, 3, 1);
+        foreach (var (name, weight) in new[] { ("File", 19), ("Installed", 29), ("Offered", 29), ("Action", 23) })
+            _components.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = name, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable });
+        Row(_components);
+        _scanAgain.Click += async (_, _) => await ScanAsync();
+        _browseSource.Click += async (_, _) =>
+        {
+            using var picker = new FolderBrowserDialog { Description = "Choose the folder containing the installed MBXHub files",
+                UseDescriptionForTitle = true, SelectedPath = _presenter.SourceFolder, ShowNewFolderButton = false };
+            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            _presenter.SelectSourceFolder(picker.SelectedPath);
+            if (IsPeer) _sources.SelectedItem = InstallerPresenter.Internal;
+            else await ReviewAsync();
+        };
+        _sharingOnly.CheckedChanged += async (_, _) =>
+        {
+            var selected = Selection;
+            DrawHubs(selected);
+            if (_scan is null) await ReviewAsync();
+        };
+        _hubs.SelectedIndexChanged += async (_, _) =>
+        {
+            if (!_redrawing && _scan is null && IsPeer) await ReviewAsync();
+        };
+        _cast.CheckedChanged += async (_, _) => await ReviewAsync();
+        _go.CheckedChanged += async (_, _) => await ReviewAsync();
+    }
+
+    private async Task ChangeSourceAsync()
+    {
+        CancelScan();
+        bool local = _sources.SelectedItem is string;
+        _available.Visible = _sources.SelectedItem is ReleaseChannel;
+        _review.Visible = _sources.SelectedItem is not null;
+        _hubs.Visible = _details.Visible = _scanAgain.Visible = _sharingOnly.Visible = IsPeer;
+        _sourcePath.Visible = local && !IsPeer;
+        _browseSource.Visible = _choices.Visible = _components.Visible = local;
+        _apply.Visible = _sources.SelectedItem is not null;
+        if (local && WindowState == FormWindowState.Normal)
+        {
+            var area = Screen.FromControl(this).WorkingArea;
+            var want = LogicalToDeviceUnits(new Size(1000, IsPeer ? 765 : 595));
+            int width = Math.Min(area.Width, Math.Max(Width, want.Width));
+            int height = Math.Min(area.Height, Math.Max(Height, want.Height));
+            int x = Math.Clamp(Left + (Width - width) / 2, area.Left, area.Right - width);
+            int y = Math.Clamp(Top + (Height - height) / 2, area.Top, area.Bottom - height);
+            Bounds = new Rectangle(x, y, width, height);
+        }
+        if (IsPeer) await ScanAsync();
+        else await ReviewAsync();
+    }
+
+    private void CancelScan()
+    {
+        _scan?.Cancel();
+        _scan?.Dispose();
+        _scan = null;
+        _hubs.Enabled = true;
+    }
+
+    private async Task ScanAsync()
+    {
+        CancelScan();
+        CancelReview();
+        _presenter.BeginReview();
+        _scan = new CancellationTokenSource();
+        var token = _scan.Token;
+        _hubs.Enabled = false;
+        _found.Clear();
+        _validated.Clear();
+        DrawHubs(null);
+        ResetOffer();
+        _status.Text = "Listening for MBXHub advertisements…";
+        var progress = new Progress<DiscoveredHub>(hub =>
+        {
+            if (token.IsCancellationRequested || _scan is null || _scan.Token != token) return;
+            _found[hub.Endpoint] = hub;
+            DrawHubs(null);
+        });
+        try
+        {
+            var hubs = await Task.Run(() => _discovery.DiscoverAsync(token, progress), token);
+            if (token.IsCancellationRequested) return;
+            _found.Clear();
+            foreach (var hub in hubs) _found.Add(hub.Endpoint, hub);
+            // Only the final scan can tell whether two addresses claim the same preferred ID.
+            DrawHubs(InstallerPresenter.PreferredHub(hubs, _state.Replication?.HubId));
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested) _status.Text = $"{ex.Message} Scan again or browse for a folder.";
+            return;
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested) CancelScan();
+        }
+        await ReviewAsync();
+    }
+
+    private void DrawHubs(DiscoveredHub? preferred)
+    {
+        ListViewItem? selection = null;
+        _redrawing = true;
+        _hubs.BeginUpdate();
+        try
+        {
+            _hubs.Items.Clear();
+            foreach (var hub in _found.Values.Where(h => InstallerPresenter.VisibleHub(h, _sharingOnly.Checked)))
+            {
+                string name = hub.Conflict ? $"{hub.Name} (duplicate ID)" : hub.Name;
+                var status = InstallerPresenter.PeerStatus(hub, _validated.Contains(hub.Endpoint));
+                var scan = InstallerPresenter.TrueDat(hub, DateTimeOffset.UtcNow);
+                var row = new ListViewItem(new[] { name, Address(hub), hub.RunningVersion, status, scan.Column }) { Tag = hub };
+                _hubs.Items.Add(row);
+                if (preferred?.Endpoint == hub.Endpoint) selection = row;
+            }
+        }
+        finally
+        {
+            _hubs.EndUpdate();
+            if (selection is not null)
+            {
+                selection.Selected = selection.Focused = true;
+                selection.EnsureVisible();
+            }
+            _redrawing = false;
+        }
+    }
+
+    private static string Address(DiscoveredHub hub) => $"{hub.Endpoint.Host}:{hub.Endpoint.Port}";
+
+    private string SelectionHint()
+    {
+        if (_scan is not null) return "Listening for MBXHub advertisements…";
+        const string retry = "Scan again or browse for a folder.";
+        if (_found.Count == 0)
+        {
+            var offline = _state.Replication is { HubId: not null } prior ? $"{prior.Name} is offline. " : "";
+            return offline + "No Hub advertisements were received. " + retry;
+        }
+        if (_hubs.Items.Count == 0) return "No Hubs advertise Peer Distribution. Clear Sharing only or browse for a folder.";
+        if (_state.Replication is { HubId: not null } saved && !_found.Values.Any(h => h.HubId == saved.HubId))
+            return $"{saved.Name} is offline or its identity changed. Select another Hub, scan again or browse for a folder.";
+        if (_found.Values.Any(h => h.Conflict)) return "Several addresses have the same Hub ID. Select a Hub by address.";
+        return "Select a Hub to see its running build, TrueDat results and available files.";
+    }
+
+    private void ResetOffer()
+    {
+        _apply.Text = "Replicate";
+        _cast.Enabled = _go.Enabled = false;
+        _components.Rows.Clear();
+        _components.Columns[2].HeaderText = "Offered";
+        _details.Text = "";
+    }
+
+    private async Task ReviewLocalAsync(int revision, string destination, CancellationToken token)
+    {
+        ResetOffer();
+        if (_sources.SelectedItem is null) { _status.Text = "Choose Peer or Internal to see the available builds."; return; }
+        IReplicationSource source;
+        if (IsPeer)
+        {
+            if (_scan is not null || Selection is not { } hub) { _status.Text = SelectionHint(); return; }
+            _details.Text = $"{hub.Name}  ·  {Address(hub)}  ·  Running {hub.RunningVersion}  ·  Build {hub.BuildId ?? "unknown"}"
+                + $"\nTrueDat  ·  {InstallerPresenter.TrueDat(hub, DateTimeOffset.UtcNow).Details}";
+            if (hub.Conflict) _details.Text += "\nDuplicate Hub ID. Confirm the address before replicating.";
+            if (!hub.Advertised) { _status.Text = $"Peer Distribution  ·  {hub.Status}. Choose a sharing Hub or browse for a folder."; return; }
+            _validated.Remove(hub.Endpoint);
+            var row = _hubs.SelectedItems[0];
+            row.SubItems[3].Text = hub.Status;
+            source = new PeerSource(hub);
+        }
+        else
+        {
+            _sourcePath.Text = _presenter.SourceFolder;
+            if (_sourcePath.Text.Length == 0) { _status.Text = "Browse for a local or shared folder containing MBXHub and Shell."; return; }
+            source = new FolderSource(_sourcePath.Text);
+        }
+
+        _status.Text = "Checking the source inventory…";
+        SourceInventory inventory;
+        try { inventory = await source.ReadInventoryAsync(token); }
+        catch (Exception ex) when (source is PeerSource && !token.IsCancellationRequested)
+        {
+            var status = ex switch
+            {
+                HttpRequestException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized } => "Access required",
+                HttpRequestException { StatusCode: HttpStatusCode.NotFound } => "Not advertised",
+                HttpRequestException { StatusCode: null } or OperationCanceledException => "No response",
+                _ => "Unavailable"
+            };
+            _hubs.SelectedItems[0].SubItems[3].Text = status;
+            _status.Text = $"{status}. {ex.Message} Scan again or browse for a folder.";
+            return;
+        }
+        if (token.IsCancellationRequested) return;
+        if (source is PeerSource peer)
+        {
+            _validated.Add(peer.Hub.Endpoint);
+            _hubs.SelectedItems[0].SubItems[3].Text = InstallerPresenter.PeerStatus(peer.Hub, true);
+        }
+        var name = source is PeerSource selected ? selected.Hub.Name : "folder";
+        _components.Columns[2].HeaderText = $"From {name}";
+        _cast.Enabled = inventory.Components.Any(c => c.Id == "cast");
+        _go.Enabled = inventory.Components.Any(c => c.Id == "go");
+        foreach (var id in SourceComponent.Ids)
+        {
+            var file = inventory.Components.FirstOrDefault(c => c.Id == id);
+            _components.Rows.Add(SourceComponent.FileNameFor(id), "Not checked", file?.ProductVersion ?? "Unavailable", "");
+        }
+        _components.ClearSelection();
+        _status.Text = "Checking installed files…";
+        var error = await Task.Run(() => InstallerPresenter.ValidateDestination(destination), token);
+        if (token.IsCancellationRequested) return;
+        if (error is not null) { _status.Text = error; return; }
+
+        // Pass saved choices through even when the source omits an optional file.
+        bool cast = _cast.Checked, go = _go.Checked;
+        var plan = await Task.Run(() => _service.PlanReplication(_config, destination, source, inventory, cast, go), token);
+        if (token.IsCancellationRequested || !_presenter.CurrentReview(revision)) return;
+        _components.Rows.Clear();
+        foreach (var item in plan.Items)
+            _components.Rows.Add(SourceComponent.FileNameFor(item.Id), item.Installed, item.Offered, item.Action);
+        _components.ClearSelection();
+        _apply.Text = $"Replicate from {name.Replace("&", "&&")}";
+        _apply.Enabled = _presenter.AcceptReview(revision, plan.HasChanges, plan.Blocker);
+        if (_apply.Enabled) _replication = plan;
+        _status.Text = plan.Blocker ?? plan.Warning ?? (plan.HasChanges
+            ? "Review the selected files before replicating." : "The selected files are up to date.");
+    }
+
+    private bool ConfirmReplication(ReplicationPlan plan)
+    {
+        var source = plan.Source is PeerSource peer ? $"{peer.Hub.Name} ({Address(peer.Hub)})" : plan.Intent.Folder;
+        var lines = plan.Items.Where(item => item.Selected).Select(item =>
+            $"{SourceComponent.FileNameFor(item.Id)}   {item.Action}\n{item.Installed} → {item.Offered}");
+        string text = $"From {source}\nTo {plan.Intent.Destination}\n\n{string.Join("\n\n", lines)}";
+        if (plan.Warning is not null) text += "\n\n" + plan.Warning;
+        if (_state.Replication?.Pending == true) text += "\n\nTo finish the pending build instead, choose No and click Finish pending files.";
+        return MessageBox.Show(this, text + "\n\nReplicate these files?", "Review MBXHub files",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+    }
+}

@@ -2,130 +2,276 @@ using System.Drawing;
 using System.Windows.Forms;
 using MBXDist.Core.Model;
 using MBXDist.Core.State;
+
 namespace MBXDist.App;
 
-/// <summary>Small native front end; all apply decisions stay in DistributionService.</summary>
-public sealed class InstallerForm : Form
+/// <summary>Native front end. DistributionService owns installation and recovery.</summary>
+public sealed partial class InstallerForm : Form
 {
     private const string Package = "halrad.mbxhub.core";
-    private readonly ReleaseIndex _releases;
     private readonly DistributionService _service;
     private readonly string _config;
     private readonly CliOptions _options;
     private readonly InstallerPresenter _presenter = new();
-    private readonly ComboBox _channels = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, AccessibleName = "Release channel" };
+    private readonly ComboBox _sources = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 212, AccessibleName = "Source" };
     private readonly TextBox _folder = new() { ReadOnly = true, Dock = DockStyle.Fill, AccessibleName = "Installation folder" };
     private readonly Button _browse = new() { Text = "&Browse…", AutoSize = true };
     private readonly Button _apply = new() { Text = "Install", AutoSize = true, Enabled = false };
-    private readonly Label _installed = new() { AutoSize = true };
-    private readonly Label _available = new() { AutoSize = true };
-    private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(520, 0), AccessibleName = "Installation status" };
-    private readonly ProgressBar _progress = new() { Dock = DockStyle.Fill, Visible = false, Style = ProgressBarStyle.Marquee };
+    private readonly Button _review = new() { Text = "&Review again", AutoSize = true };
+    private readonly Button _resume = new() { Text = "Finish &pending files", AutoSize = true };
+    private readonly Button _verify = new() { Text = "&Verify installed files", AutoSize = true };
+    private readonly Label _installed = Note("Installed build");
+    private readonly Label _available = Note("Published builds");
+    private readonly Label _status = Note("Installation status");
+    private readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Visible = false, Style = ProgressBarStyle.Marquee, Height = 10 };
+    private readonly TableLayoutPanel _inputs = new() { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Top, Enabled = false };
+    private LocalState _state = new();
     private InstallPlan? _plan;
-    private int _revision;
-    private bool _busy;
+    private CancellationTokenSource? _reviewCancellation;
     private bool _loaded;
+
+    private static Label Note(string name) => new() { AutoSize = true, UseMnemonic = false, AccessibleName = name };
+    private static FlowLayoutPanel Line(params Control[] controls)
+    {
+        var line = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = Padding.Empty };
+        line.Controls.AddRange(controls);
+        return line;
+    }
+
+    private void Row(Control item)
+    {
+        _inputs.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _inputs.Controls.Add(item, 0, _inputs.RowCount++);
+    }
+
     public InstallerForm(ReleaseIndex releases, DistributionService service, CliOptions options)
     {
-        _releases = releases; _service = service; _config = options.Config; _options = options;
-        Text = "MBXHub installer"; StartPosition = FormStartPosition.CenterScreen;
-        AutoScaleMode = AutoScaleMode.Dpi; AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        MinimumSize = new Size(580, 420); MaximizeBox = false;
+        _service = service; _config = options.Config; _options = options;
+        Text = "MBXHub installer";
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 10);
-        var body = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(24), ColumnCount = 2 };
-        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); body.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var header = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, BackColor = Color.FromArgb(14, 27, 51), Padding = new Padding(12) };
-        var stream = typeof(InstallerForm).Assembly.GetManifestResourceStream("MBXDist.App.Assets.mbxhub-512.png") ?? throw new InvalidDataException("embedded brand asset missing");
-        using (stream) using (var image = Image.FromStream(stream))
+        MinimumSize = new Size(580, 400);
+        ClientSize = new Size(650, 430);
+        var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), AutoScroll = true };
+        _inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        using var stream = typeof(InstallerForm).Assembly.GetManifestResourceStream("MBXDist.App.Assets.mbxhub-512.png")
+            ?? throw new InvalidDataException("embedded brand asset missing");
+        using var image = Image.FromStream(stream);
+        var logo = new PictureBox { Image = new Bitmap(image), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(48, 48), AccessibleName = "MBXHub" };
+        var header = Line(logo, new Label { Text = "MBXHub", AutoSize = true, ForeColor = Color.FromArgb(232, 163, 23), Font = new Font(Font.FontFamily, 20, FontStyle.Bold), Margin = new Padding(8) });
+        header.BackColor = Color.FromArgb(14, 27, 51);
+        header.Padding = new Padding(6);
+        Row(header);
+        foreach (var channel in Enum.GetValues<ReleaseChannel>())
+            if (releases.Channels.ContainsKey(channel)) _sources.Items.Add(channel);
+        _sources.Items.AddRange([InstallerPresenter.Peer, InstallerPresenter.Internal]);
+        Row(Line(new Label { Text = "&Source", AutoSize = true, Margin = new Padding(3, 7, 8, 3) }, _sources,
+            _sharingOnly, _scanAgain, _browseSource));
+        Row(_installed);
+        _available.Text = string.Join("    ", Enum.GetValues<ReleaseChannel>().Select(c =>
+            $"{c}  {(releases.Channels.TryGetValue(c, out var catalog) ? catalog.Packages.FirstOrDefault(p => p.Id == Package)?.Version ?? "Unavailable" : "Unavailable")}"));
+        Row(_available);
+        AddPeerControls();
+        var location = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, AutoSize = true };
+        location.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        location.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        location.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        location.Controls.Add(new Label { Text = "MusicBee Plugins folder", AutoSize = true, Margin = new Padding(0, 6, 8, 0) });
+        location.Controls.Add(_folder);
+        location.Controls.Add(_browse);
+        Row(location);
+        Row(Line(_apply, _review, _resume, _verify));
+        _status.Dock = DockStyle.Top;
+        _status.Padding = new Padding(3, 6, 3, 10);
+        body.Controls.AddRange([_status, _progress, _inputs]);
+        Controls.Add(body);
+        void WrapLabels()
         {
-            var logo = new PictureBox { Image = new Bitmap(image), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(64, 64), AccessibleName = "MBXHub" };
-            header.Controls.Add(logo); FormClosed += (_, _) => logo.Image?.Dispose();
+            var wrap = new Size(Math.Max(260, body.ClientSize.Width - body.Padding.Horizontal - 16), 0);
+            _status.MaximumSize = _installed.MaximumSize = _details.MaximumSize = _sourcePath.MaximumSize = wrap;
         }
-        header.Controls.Add(new Label { Text = "MBXHub", AutoSize = true, ForeColor = Color.FromArgb(232, 163, 23), Font = new Font(Font.FontFamily, 23, FontStyle.Bold), Margin = new Padding(12) });
-        void Row(Control control) { body.Controls.Add(control, 0, body.RowCount++); body.SetColumnSpan(control, 2); control.Margin = new Padding(0, 8, 0, 8); }
-        Row(header); Row(_installed); Row(_available); Row(new Label { Text = "Release &channel", AutoSize = true }); Row(_channels);
-        Row(new Label { Text = "MusicBee Plugins folder", AutoSize = true });
-        int row = body.RowCount++; body.Controls.Add(_folder, 0, row); body.Controls.Add(_browse, 1, row);
-        Row(_apply); Row(_progress); Row(_status); Controls.Add(body);
-        foreach (var channel in Enum.GetValues<ReleaseChannel>()) if (releases.Channels.ContainsKey(channel)) _channels.Items.Add(channel);
-        _available.Text = string.Join("    ", Enum.GetValues<ReleaseChannel>().Select(c => $"{c}: {(releases.Channels.TryGetValue(c, out var catalog) ? catalog.Packages.FirstOrDefault(p => p.Id == Package)?.Version ?? "Unavailable" : "Unavailable")}"));
+        body.ClientSizeChanged += (_, _) => WrapLabels();
+        WrapLabels();
+
         _browse.Click += async (_, _) =>
         {
             using var dialog = new FolderBrowserDialog { Description = "Choose MusicBee's Plugins folder", UseDescriptionForTitle = true, SelectedPath = _presenter.Destination, ShowNewFolderButton = true };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            _presenter.SelectFolder(dialog.SelectedPath); _folder.Text = _presenter.Destination; await RefreshPlanAsync();
+            _presenter.SelectFolder(dialog.SelectedPath);
+            _folder.Text = _presenter.Destination;
+            await ReviewAsync();
         };
-        _channels.SelectedIndexChanged += async (_, _) => { if (_loaded) await RefreshPlanAsync(); };
-        _apply.Click += async (_, _) => { if (_plan is null) await RefreshPlanAsync(); else await ApplyAsync(); };
-        FormClosing += (_, e) => { if (_busy) { e.Cancel = true; _status.Text = "Wait for the current file operation to finish before closing."; } };
+        _sources.SelectedIndexChanged += async (_, _) => { if (_loaded) await ChangeSourceAsync(); };
+        _review.Click += async (_, _) => await ReviewAsync();
+        _apply.Click += async (_, _) => await RunOperationAsync(Operation.Apply);
+        _resume.Click += async (_, _) => await RunOperationAsync(Operation.Resume);
+        _verify.Click += async (_, _) => await RunOperationAsync(Operation.Verify);
+        FormClosing += (_, e) =>
+        {
+            if (!_presenter.Busy) return;
+            e.Cancel = true;
+            _status.Text = "Wait for the current file operation to finish before closing.";
+        };
+        FormClosed += (_, _) => { CancelScan(); CancelReview(); logo.Image?.Dispose(); };
         Shown += async (_, _) =>
         {
             try
             {
-                _busy = true; _browse.Enabled = false; _channels.Enabled = false;
-                var startup = new List<string> { "check", "--config", _config, "--feed", _options.Feed };
-                if (_options.NoSelfUpdate) startup.Add("--no-self-update");
-                if (_options.Channel is not null) { startup.Add("--channel"); startup.Add(_options.Channel.Value.ToString().ToLowerInvariant()); }
-                var handoff = new List<string> { "gui", "--config", _config, "--feed", _options.Feed };
-                if (_options.Channel is not null) { handoff.Add("--channel"); handoff.Add(_options.Channel.Value.ToString().ToLowerInvariant()); }
-                _status.Text = "Checking installer and installed packages…";
-                var progress = new Progress<InstallProgress>(p => _status.Text = p.Message);
-                var result = await Task.Run(() => _service.RunAsync(CliOptions.Parse(startup.ToArray()), handoff.ToArray(), progress));
-                if (result.HandedOff) { _busy = false; Close(); return; }
-                _busy = false; _browse.Enabled = true; _channels.Enabled = true;
-                var state = new StateStore(_config).Load();
-                _channels.SelectedItem = _options.Channel ?? state.PendingChannel ?? state.Channel;
-                _presenter.SelectFolder(state.TargetRoots.GetValueOrDefault("musicbee-plugins")); _folder.Text = _presenter.Destination;
-                _loaded = true; await RefreshPlanAsync();
+                // Resolve preferences before starting discovery. No public update check on startup.
+                await ReadStateAsync();
+                if (IsDisposed) return;
+                _presenter.SelectSourceFolder(_state.Replication?.Folder);
+                _presenter.SelectFolder(_state.Replication?.Destination ?? _state.TargetRoots.GetValueOrDefault("musicbee-plugins"));
+                _folder.Text = _presenter.Destination;
+                _cast.Checked = _state.Replication?.Cast == true;
+                _go.Checked = _state.Replication?.Go == true;
+                _sources.SelectedItem = InstallerPresenter.InitialSource(releases, _state, options.Channel);
+                _loaded = _inputs.Enabled = true;
+                await ChangeSourceAsync();
+                if (!IsDisposed && _sources.SelectedItem is null) _sources.DroppedDown = true;
             }
-            catch (Exception ex) { _busy = false; _browse.Enabled = true; _channels.Enabled = true; _loaded = true; _status.Text = ex.Message; }
+            catch (Exception ex) { if (!IsDisposed) _status.Text = ex.Message; }
         };
     }
-    private async Task RefreshPlanAsync()
+
+    private async Task ReadStateAsync()
     {
-        int revision = ++_revision; _plan = null; _apply.Enabled = false;
-        if (_busy) return;
+        var state = await Task.Run(() => new StateStore(_config).Load());
+        if (IsDisposed) return;
+        _state = state;
+        var recorded = state.Packages.GetValueOrDefault(Package)?.Version;
+        var saved = state.Replication;
+        var build = saved?.Components.FirstOrDefault(c => c.Id == "hub")?.ProductVersion;
+        _installed.Text = saved?.Pending == true
+            ? $"Pending {build} from {saved.Name} in {saved.Destination}. Close any program locking the files, then finish the pending files."
+            : $"Recorded installation   {build ?? recorded ?? "None"}";
+        _resume.Visible = saved?.Pending == true;
+        _verify.Visible = saved is not null;
+    }
+
+    private void CancelReview()
+    {
+        _reviewCancellation?.Cancel();
+        _reviewCancellation?.Dispose();
+        _reviewCancellation = null;
+        _plan = null;
+        _replication = null;
+        _apply.Enabled = false;
+    }
+
+    private async Task ReviewAsync()
+    {
+        if (!_loaded || _presenter.Busy) return;
+        CancelReview();
+        int revision = _presenter.BeginReview();
+        _reviewCancellation = new CancellationTokenSource();
+        var token = _reviewCancellation.Token;
+        var destination = _presenter.Destination;
         try
         {
-            var state = new StateStore(_config).Load();
-            _installed.Text = "Installed: " + (state.Packages.GetValueOrDefault(Package)?.Version ?? "Not installed");
-            if (_channels.SelectedItem is not ReleaseChannel channel) { _status.Text = "This channel is unavailable in this installer."; return; }
-            var error = InstallerPresenter.ValidateDestination(_presenter.Destination);
-            if (error is not null) { _status.Text = error; return; }
-            _status.Text = "Checking installation…";
-            var request = new InstallRequest(Package, channel, _presenter.Destination, _config, state.Channel != channel, _options.Feed);
-            var plan = await Task.Run(() => _service.PlanAsync(request));
-            if (revision != _revision || IsDisposed) return;
-            if (!plan.HasChanges)
+            if (_sources.SelectedItem is not ReleaseChannel channel)
             {
-                _status.Text = plan.InstalledVersion == plan.TargetVersion ? "Installed files are verified and up to date." : $"Installed v{plan.InstalledVersion} is newer than {channel} v{plan.TargetVersion}. No changes planned.";
+                await ReviewLocalAsync(revision, destination, token);
                 return;
             }
-            _plan = plan; _apply.Text = InstallerPresenter.ActionLabel(plan.InstalledVersion, plan.TargetVersion, channel);
+            _apply.Text = "Install";
+            _status.Text = "Checking installation…";
+            var error = await Task.Run(() => InstallerPresenter.ValidateDestination(destination), token);
+            if (token.IsCancellationRequested) return;
+            if (error is not null) { _status.Text = error; return; }
+            if (_state.Replication?.Pending == true) { _status.Text = "Finish pending files before switching to a published channel."; return; }
+            var request = new InstallRequest(Package, channel, destination, _config,
+                _state.Replication is not null || _state.Channel != channel, _options.Feed);
+            var plan = await Task.Run(() => _service.PlanAsync(request, token), token);
+            if (token.IsCancellationRequested) return;
+            if (!_presenter.AcceptReview(revision, plan.HasChanges))
+            {
+                _status.Text = plan.InstalledVersion == plan.TargetVersion ? "Installed files are verified and up to date."
+                    : $"Installed v{plan.InstalledVersion} is newer than {channel} v{plan.TargetVersion}. No changes planned.";
+                return;
+            }
+            _plan = plan;
+            _apply.Text = InstallerPresenter.ActionLabel(plan.InstalledVersion, plan.TargetVersion, channel);
             _status.Text = $"{plan.InstalledVersion ?? "Not installed"} → {plan.TargetVersion}. Nothing changes until you click {_apply.Text}.";
             _apply.Enabled = true;
         }
-        catch (Exception ex) { if (revision == _revision) _status.Text = ex.Message; }
+        catch (Exception ex) { if (!token.IsCancellationRequested) _status.Text = ex.Message; }
     }
-    private async Task ApplyAsync()
+
+    private async Task<DistributionResult> ApplyPublishedAsync(InstallPlan plan, IProgress<InstallProgress> progress)
     {
-        if (_busy || _plan is null) return;
-        _busy = true; _apply.Enabled = false; _channels.Enabled = false; _browse.Enabled = false; _progress.Visible = true;
-        var plan = _plan; _plan = null;
+        if (!_options.NoSelfUpdate)
+        {
+            var channel = plan.Request.Channel.ToString().ToLowerInvariant();
+            string[] args = ["--config", _config, "--feed", _options.Feed, "--channel", channel];
+            var check = await _service.RunAsync(CliOptions.Parse(["check", .. args]), ["gui", .. args], progress);
+            if (check.HandedOff) return check;
+        }
+        return await _service.ApplyAsync(plan, progress);
+    }
+
+    private enum Operation { Apply, Resume, Verify }
+
+    private async Task RunOperationAsync(Operation operation)
+    {
+        var published = _plan;
+        var local = _replication;
+        if (_presenter.Busy) return;
+        if (operation == Operation.Apply)
+        {
+            if (published is null && local is null) return;
+            if (local is not null && !ConfirmReplication(local)) return;
+            if (published is not null && _state.Replication is { } previous &&
+                MessageBox.Show(this, InstallerPresenter.PublishedSwitchNotice(previous, published), "Switch to a published channel",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (!_presenter.TryBeginApply()) return;
+        }
+        else
+        {
+            if (_state.Replication is not { } saved) return;
+            if (operation == Operation.Resume)
+            {
+                if (!saved.Pending || !_presenter.TryBeginApply(resumePending: true)) return;
+            }
+            else if (!_presenter.TryBeginOperation()) return;
+        }
+
+        CancelScan();
+        CancelReview();
+        _inputs.Enabled = false;
+        _progress.Visible = true;
+        _status.Text = operation == Operation.Verify ? "Verifying recorded files…" : "Checking files…";
+        bool handedOff = false;
         try
         {
-            var progress = new Progress<InstallProgress>(p => _status.Text = p.Message);
-            var result = await Task.Run(() => _service.ApplyAsync(plan, progress));
-            _status.Text = result.ExitCode switch { 0 => "Installation verified and applied.", 20 => "Files are pending. Close MusicBee, then click Install again to finish.", _ => result.Text };
-            _installed.Text = "Installed: " + (new StateStore(_config).Load().Packages.GetValueOrDefault(Package)?.Version ?? "Not installed");
+            var progress = new Progress<InstallProgress>(p => { if (_presenter.Busy) _status.Text = p.Message; });
+            var result = await Task.Run(() => operation switch
+            {
+                Operation.Resume => _service.ResumeReplicationAsync(_config, progress),
+                Operation.Verify => _service.RunAsync(CliOptions.Parse(["verify", "--config", _config, "--no-self-update"]), [], progress),
+                _ when local is not null => _service.ApplyReplicationAsync(local, progress),
+                _ => ApplyPublishedAsync(published!, progress)
+            });
+            handedOff = result.HandedOff;
+            _status.Text = result.Text;
+            if (result.ExitCode == 20) _status.Text += "\nClose the program holding the file and retry.";
         }
         catch (Exception ex) { _status.Text = ex.Message; }
         finally
         {
-            _busy = false; _progress.Visible = false; _channels.Enabled = true; _browse.Enabled = true;
-            // A new review is required after every apply, including failed or pending operations.
-            _apply.Text = "&Review installation"; _apply.Enabled = true;
-            _plan = null;
+            _presenter.EndApply();
+            _progress.Visible = false;
         }
+        if (handedOff) { Close(); return; }
+
+        // Even a failed placement may have saved recoverable intent. Require a fresh review.
+        _components.Rows.Clear();
+        try
+        {
+            await ReadStateAsync();
+            if (!IsDisposed) _inputs.Enabled = true;
+        }
+        catch (Exception ex) { if (!IsDisposed) _status.Text += "\n" + ex.Message; }
     }
 }
