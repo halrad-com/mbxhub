@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">MBXDist courier bee</title>
+  <!-- For ICO frames up to 32 px, change the hidden class from .compact to .detail. -->
+  <style>.compact { display: none; }</style>
+  <defs>
+    <radialGradient id="night" cx=".5" cy=".39" r=".69">
+      <stop stop-color="#225678"/><stop offset=".63" stop-color="#142e50"/><stop offset="1" stop-color="#0b162d"/>
+    </radialGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#5082a6"/><stop offset=".48" stop-color="#214663"/><stop offset="1" stop-color="#142f4d"/>
+    </linearGradient>
+    <linearGradient id="wing" x1=".25" x2=".64" y2="1">
+      <stop stop-color="#f4ffff"/><stop offset=".49" stop-color="#c0effa"/><stop offset="1" stop-color="#51bbd7"/>
+    </linearGradient>
+    <radialGradient id="honey" cx=".45" cy=".32" r=".69">
+      <stop stop-color="#fff58d"/><stop offset=".52" stop-color="#ffcf39"/><stop offset=".83" stop-color="#ffac14"/><stop offset="1" stop-color="#ee7413"/>
+    </radialGradient>
+    <linearGradient id="ink" x2=".24" y2="1">
+      <stop stop-color="#334462"/><stop offset=".5" stop-color="#15263f"/><stop offset="1" stop-color="#091327"/>
+    </linearGradient>
+    <linearGradient id="parcel" x1=".28" x2=".55" y2="1">
+      <stop stop-color="#56ebe3"/><stop offset=".45" stop-color="#23cbd3"/><stop offset="1" stop-color="#0889a9"/>
+    </linearGradient>
+    <linearGradient id="lid" x2="0" y2="1">
+      <stop stop-color="#4dced1"/><stop offset="1" stop-color="#a0fff0"/>
+    </linearGradient>
+    <linearGradient id="tape" x2="0" y2="1">
+      <stop stop-color="#fff080"/><stop offset=".65" stop-color="#ffc329"/><stop offset="1" stop-color="#f49313"/>
+    </linearGradient>
+    <path id="face" d="M256 83C333 83 380 137 380 201C380 263 337 297 256 297C175 297 132 263 132 201C132 137 179 83 256 83Z"/>
+    <clipPath id="mask"><use xlink:href="#face"/></clipPath>
+    <g id="wings" stroke="#08162d" stroke-width="10" stroke-linejoin="round">
+      <path fill="url(#wing)" d="M154 246C113 230 46 253 54 304C59 337 102 349 135 324Q162 304 184 268Z"/>
+      <path fill="url(#wing)" d="M174 275C98 277 36 238 30 172C26 131 56 113 94 127C151 147 175 202 174 275Z"/>
+      <g class="detail" fill="none" stroke-linecap="round">
+        <path stroke="#fff" stroke-width="7" d="M46 171C43 144 59 133 86 140"/>
+        <path stroke="#5fbfda" stroke-width="6" d="M79 178Q136 204 161 263M84 304Q106 283 146 278"/>
+      </g>
+    </g>
+    <g id="feelers" stroke-linecap="round">
+      <path d="M211 112Q203 66 153 54" stroke="#07152b" stroke-width="24" fill="none"/>
+      <path d="M211 112Q203 66 153 54" stroke="#ffd049" stroke-width="11" fill="none"/>
+      <circle cx="151" cy="54" r="22" fill="url(#honey)" stroke="#081529" stroke-width="8"/>
+      <ellipse class="detail" cx="146" cy="48" rx="7" ry="5" fill="#fffcb5"/>
+    </g>
+    <g id="eye">
+      <ellipse class="compact" cx="202" cy="194" rx="23" ry="28" fill="#0c172b"/>
+      <ellipse class="detail" cx="202" cy="199" rx="18" ry="27" fill="#0c172b"/>
+      <ellipse class="detail" cx="197" cy="189" rx="7" ry="8.5" fill="white"/>
+      <circle class="detail" cx="208" cy="209" r="3.6" fill="#7dacc9"/>
+    </g>
+    <g id="paw" stroke-linecap="round">
+      <path d="M149 260Q111 277 126 313" fill="none" stroke="#0b162c" stroke-width="42"/>
+      <path d="M153 264Q119 275 125 302" fill="none" stroke="#ffba26" stroke-width="22"/>
+      <path d="M143 288C183 275 197 309 183 332C174 348 144 345 129 330C117 317 123 296 143 288Z" fill="#077292" opacity=".7" transform="translate(3 6)"/>
+      <path d="M142 285C177 273 195 302 181 324C168 344 132 333 121 319C111 306 124 291 142 285Z" fill="url(#ink)" stroke="#08152a" stroke-width="9"/>
+      <path class="detail" d="M135 301Q146 289 159 294" fill="none" stroke="#52647d" stroke-width="6"/>
+      <path class="detail" d="M146 332L143 319M163 332L163 319" fill="none" stroke="#08152a" stroke-width="6"/>
+    </g>
+    <path id="arrow" d="M238 333H274Q280 333 280 340V376H306Q315 376 309 384L262 431Q256 437 250 431L203 384Q197 376 206 376H232V340Q232 333 238 333Z"/>
+  </defs>
+  <rect x="4" y="4" width="504" height="504" rx="113" fill="url(#night)" stroke="url(#rim)" stroke-width="6"/>
+  <g class="detail" fill="#8cf6f1">
+    <path d="M78 61Q81 79 100 83Q81 86 78 105Q75 86 56 83Q75 79 78 61Z"/>
+    <path d="M427 58Q430 71 444 74Q430 77 427 91Q424 77 410 74Q424 71 427 58Z"/>
+    <circle cx="455" cy="105" r="5" fill="#ffe079"/>
+  </g>
+  <use xlink:href="#wings"/><use xlink:href="#wings" transform="translate(512 0) scale(-1 1)"/>
+  <use xlink:href="#feelers"/><use xlink:href="#feelers" transform="translate(512 0) scale(-1 1)"/>
+  <use xlink:href="#face" fill="url(#honey)"/>
+  <g clip-path="url(#mask)">
+    <path fill="url(#ink)" d="M120 171Q179 98 256 105Q333 98 392 171L375 54H137Z"/>
+    <path fill="#15253a" d="M126 189C133 118 194 105 256 105C318 105 379 118 386 189C355 158 317 139 256 139C195 139 157 158 126 189Z"/>
+    <path fill="url(#tape)" d="M131 160Q162 91 256 91Q350 91 381 160Q340 116 256 116Q172 116 131 160Z"/>
+    <path class="detail" d="M176 128Q205 103 251 102" fill="none" stroke="#fff7af" stroke-width="6" stroke-linecap="round"/>
+  </g>
+  <use xlink:href="#face" fill="none" stroke="#09162c" stroke-width="11"/>
+  <use xlink:href="#eye"/><use xlink:href="#eye" transform="translate(108 0)"/>
+  <ellipse class="detail" cx="177" cy="233" rx="18" ry="10" fill="#f27425" opacity=".7"/>
+  <ellipse class="detail" cx="335" cy="233" rx="18" ry="10" fill="#f27425" opacity=".7"/>
+  <path class="compact" d="M228 223Q256 254 284 223" fill="none" stroke="#361b14" stroke-width="16" stroke-linecap="round"/>
+  <path class="detail" d="M234 227C242 247 270 247 278 227" fill="none" stroke="#401d18" stroke-width="10" stroke-linecap="round"/>
+  <g stroke-linejoin="round">
+    <path d="M116 313L155 269H357L396 313V442Q396 465 373 465H139Q116 465 116 442Z" fill="#075575" stroke="#08152b" stroke-width="12"/>
+    <path d="M123 312L160 275H352L389 312Z" fill="url(#lid)"/>
+    <path d="M122 310H390V435Q390 453 372 453H140Q122 453 122 435Z" fill="url(#parcel)"/>
+    <path class="detail" d="M137 311H375" stroke="#b3fffd" stroke-width="5"/>
+    <path class="detail" d="M221 310L230 275H282L291 310V325L274 318L256 325L238 318L221 325Z" fill="url(#tape)"/>
+    <path class="detail" d="M221 310H291" stroke="#fff5ac" stroke-width="4"/>
+    <use class="detail" xlink:href="#arrow" fill="#08738f" transform="translate(0 7)"/>
+    <use class="detail" xlink:href="#arrow" fill="#fff"/>
+    <path class="compact" fill="#fff" d="M224 304H288V368H336L256 448L176 368H224Z"/>
+  </g>
+  <use xlink:href="#paw"/><use xlink:href="#paw" transform="translate(512 0) scale(-1 1)"/>
+</svg>

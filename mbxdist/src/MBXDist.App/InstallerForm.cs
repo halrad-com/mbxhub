@@ -59,6 +59,9 @@ public sealed partial class InstallerForm : Form
     {
         _service = service; _config = options.Config; _options = options;
         Text = "MBXHub installer";
+        var appIcon = new Icon(typeof(InstallerForm), "Assets.mbxdist.ico");
+        Icon = appIcon;
+        Disposed += (_, _) => appIcon.Dispose();
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 10);
@@ -66,10 +69,10 @@ public sealed partial class InstallerForm : Form
         ClientSize = new Size(650, 430);
         var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), AutoScroll = true };
         _inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        using var stream = typeof(InstallerForm).Assembly.GetManifestResourceStream("MBXDist.App.Assets.mbxhub-512.png")
+        using var stream = typeof(InstallerForm).Assembly.GetManifestResourceStream("MBXDist.App.Assets.mbxdist-512.png")
             ?? throw new InvalidDataException("embedded brand asset missing");
         using var image = Image.FromStream(stream);
-        var logo = new PictureBox { Image = new Bitmap(image), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(48, 48), AccessibleName = "MBXHub" };
+        var logo = new PictureBox { Image = new Bitmap(image), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(48, 48), AccessibleName = "MBXDist" };
         var header = Line(logo, new Label { Text = "MBXHub", AutoSize = true, ForeColor = Color.FromArgb(232, 163, 23), Font = new Font(Font.FontFamily, 20, FontStyle.Bold), Margin = new Padding(8) });
         header.BackColor = Color.FromArgb(14, 27, 51);
         header.Padding = new Padding(6);

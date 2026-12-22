@@ -10,6 +10,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>MBXDist.App</RootNamespace>
     <AssemblyName>mbxdist</AssemblyName>
+    <ApplicationIcon>Assets\mbxdist.ico</ApplicationIcon>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(MBXDistPublish)' == 'true'">
@@ -29,6 +30,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Embedded\releases.json" Condition="'$(MBXDistInternal)' != 'true'" />
-    <EmbeddedResource Include="Assets\mbxhub-512.png" />
+    <EmbeddedResource Include="Assets\mbxdist-512.png" />
+    <EmbeddedResource Include="Assets\mbxdist.ico" />
   </ItemGroup>
 </Project>
