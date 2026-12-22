@@ -17,6 +17,32 @@ public class SourceInventoryTests : IDisposable
     private readonly DirectoryInfo _temp = Directory.CreateTempSubdirectory("mbxdist-source-");
     private string At(string name) => Path.Combine(_temp.FullName, name);
 
+    [Fact]
+    public void Selection_accepts_the_build_root_or_its_publish_folder_without_mixing_the_two()
+    {
+        var publish = Directory.CreateDirectory(At("publish")).FullName;
+        File.WriteAllText(Path.Combine(publish, "mb_MBXHub.dll"), "hub");
+        File.WriteAllText(Path.Combine(publish, "MBXHub.exe"), "shell");
+        Assert.Equal(publish, FolderSource.FromSelection(_temp.FullName).Root);
+        Assert.Equal(publish, FolderSource.FromSelection(publish).Root);
+        Assert.Equal(_temp.FullName, new FolderSource(_temp.FullName).Root);
+        File.WriteAllText(At("MBXHub.exe.pending"), "pending");
+        Assert.Equal(_temp.FullName, FolderSource.FromSelection(_temp.FullName).Root);
+        File.WriteAllText(At("mb_MBXHub.dll"), "incomplete");
+        Assert.Equal(_temp.FullName, FolderSource.FromSelection(_temp.FullName).Root);
+    }
+
+    [Fact]
+    public void Missing_source_or_unrelated_directory_explains_what_to_choose()
+    {
+        Assert.Throws<DirectoryNotFoundException>(() => FolderSource.FromSelection(At("offline")));
+        Directory.CreateDirectory(At("other"));
+        File.WriteAllText(At("other/mb_MBXHub.dll"), "hub");
+        var error = Assert.Throws<InvalidDataException>(() => FolderSource.FromSelection(_temp.FullName));
+        Assert.Contains("publish", error.Message);
+        Assert.Contains("MBXHub.exe", error.Message);
+    }
+
     private static string Offer() => JsonSerializer.Serialize(new
     {
         schemaVersion = 1, hubId = Hub.HubId, name = Hub.Name, snapshotId = Snapshot,

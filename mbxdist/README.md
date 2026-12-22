@@ -26,7 +26,9 @@ Open `mbxdist.exe` and use **Source**. For a first trial, use the [playbook's di
 | Use the output of a build or an existing share | **Internal (Folder)** | Choose the local or UNC folder holding the loose signed binaries. |
 | Follow a published recommendation | **Stable** or **Preview** | A client with an embedded catalog lists the recommended version for each channel. |
 
-The internal EXE offers Peer and Internal. To use Stable or Preview, use a [client built with the public catalog](PLAYBOOK.md#2-prepare-the-carrier). Opening the window and reviewing sources do not install anything. Each config remembers its last applied source and destination.
+The internal EXE opens in **Internal (Folder)** on first use. **Peer (Local network)** is also available. To use Stable or Preview, use a [client built with the public catalog](PLAYBOOK.md#2-prepare-the-carrier). Opening the window and reviewing sources do not install anything. The window remembers your local source, destination and optional component choices as you select them. Reopen the same config to check for changes, even if you closed the window before installing. A pending installation takes precedence over a saved selection.
+
+**For repeat updates**, open MBXDist. It compares the saved source with installed files automatically. Click **Update** once for a newer build of the same verified selection. **Up to date** means there is nothing to install. Click **Refresh** to check again while the window is open.
 
 ### Pull from a Hub
 
@@ -45,13 +47,13 @@ Select a Hub for the source, counts and scan time. **Scanned** counts published 
 
 ### Pull from a folder
 
-Choose **Internal (Folder)** → **Browse for folder**. Select the directory containing `mb_MBXHub.dll` and `MBXHub.exe` directly, for example `\\build-pc\builds\current\publish`. A local directory works too. You do not need a running Hub, a mapped drive, a release feed or a manifest. The two files must have identical full product version stamps, including build metadata. Select the folder again or use **Review again** after its contents change.
+Click **Choose source…**. Select the folder you want to **copy from**, either the build root (for example `\\build-pc\builds\current`) or its `publish` subfolder. MBXDist looks for `mb_MBXHub.dll` and `MBXHub.exe` together. It checks the selected directory first and only looks one level down in `publish` if neither core file or its pending replacement is present. The window shows the resolved source. A local directory works too. You do not need a running Hub, a mapped drive, a release feed or a manifest. The two files must have identical full product version stamps, including build metadata.
 
 ### Review and replicate
 
-1. Next to **MusicBee Plugins folder**, click **Browse** and select an existing, writable destination separate from the source. Use a separate config for a second installation.
+1. Click **Choose destination…** and select the existing, writable MusicBee Plugins folder to **install to**. Keep it separate from the source. Use a separate config for a second installation.
 2. Compare the installed and offered versions and the proposed action for each file. The plugin and Shell travel together. Select **MBXCast** (`mb_MBXCast.dll`) or **MBXGo** (`mbxgo.exe`) if offered. Missing optional files stay untouched.
-3. Click **Replicate from…** and confirm the source, destination and changes. Pay particular attention to older builds and changed build labels with the same numeric version. MBXDist checks the size (up to 256 MiB per file), hash, Windows signature, pinned signer, product, original filename and version.
+3. For a first install, click **Review changes…** and confirm the source, destination and changes. Source or component changes, unrecognized local changes and downgrades require review or resolution. Pay particular attention to older builds and changed build labels with the same numeric version. MBXDist checks the size (up to 256 MiB per file), hash, Windows signature, pinned signer, product, original filename and version.
 4. Choose **Verify installed files**. If an application holds a file open, close it and choose **Finish pending files**. Verified staging in `<config>.work` can finish offline. CLI `repair` can restore the recorded build from the cache or a source still offering those exact bytes.
 
 ### Published channels and automation
@@ -96,7 +98,7 @@ An apply operation prepares and verifies all resources of a package before chang
 
 In public channel installs, locked targets produce `<target>.pending`. Close the application holding the file and repeat `update`. Pending bytes are verified again and can finish offline. A partial installation records intent before any target changes; retries reconcile already-correct targets and pending files against embedded metadata. A package is recorded as installed only after all resources apply. This is recoverable application, not an all-or-nothing transaction across packages.
 
-State defaults to `%LOCALAPPDATA%\MBXDist\mbxdist-state.json`. Each config has its own `.lock`, `.bak`, and `.work` paths. Concurrent operations using the same config are refused. Saves use atomic replacement; an unreadable primary can be recovered from its backup. Bounded structured diagnostics stay under `<config>.work\operations.jsonl`. Remote telemetry is not enabled.
+State defaults to `%LOCALAPPDATA%\MBXDist\mbxdist-state.json`. Each config has its own `.lock`, `.bak`, and `.work` paths. The window saves local choices in `<config>.work\selection.json` separately from installed files and recovery records. Concurrent operations using the same config are refused. Saves use atomic replacement; an unreadable primary can be recovered from its backup. Bounded structured diagnostics stay under `<config>.work\operations.jsonl`. Remote telemetry is not enabled.
 
 A published client checks for a newer signed client before public `check` or `update` operations and when applying a public channel in the window. An unreachable feed leaves it using its current embedded recommendation. Use `--no-self-update` when deliberately working offline. Ordinary development builds do not replace themselves.
 

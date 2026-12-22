@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using MBXDist.Core.Diff;
 using MBXDist.Core.Model;
 using MBXDist.Core.Net;
 using MBXDist.Core.Versioning;
@@ -16,7 +17,8 @@ public sealed class InstallerPresenter
         if (requested is null && state.Replication is { } saved)
             return saved.Folder is null ? Peer : Internal;
         var channel = requested ?? state.PendingChannel ?? state.Channel;
-        return releases.Channels.ContainsKey(channel) ? channel : null;
+        if (releases.Channels.ContainsKey(channel)) return channel;
+        return requested is null && releases.Channels.Count == 0 ? Internal : null;
     }
 
     public static DiscoveredHub? PreferredHub(IEnumerable<DiscoveredHub> hubs, string? id)
@@ -85,6 +87,32 @@ public sealed class InstallerPresenter
     public void SelectSourceFolder(string? folder) { if (folder is not null) SourceFolder = folder; }
     public string Destination { get; private set; } = "";
     public void SelectFolder(string? folder) { if (folder is not null) Destination = folder; }
+    // A second window can switch sources between opening this window and refreshing its offer.
+    internal static bool CanUpdateDirectly(ReplicationPlan plan, LocalState state) =>
+        InstallerPreferences.StateKey(state) == plan.Fingerprint && IsRoutineUpdate(plan, state.Replication);
+
+    internal static bool IsRoutineUpdate(ReplicationPlan plan, ReplicationState? saved)
+    {
+        var next = plan.Intent;
+        if (saved is null || saved.Pending || !plan.HasChanges || plan.Blocker is not null || plan.Warning is not null
+            || plan.Source is PeerSource { Hub.Conflict: true } || saved.HubId != next.HubId
+            || !string.Equals(saved.Folder, next.Folder, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(saved.Destination, next.Destination, StringComparison.OrdinalIgnoreCase)
+            || saved.Cast != next.Cast || saved.Go != next.Go || saved.Components.Count != next.Components.Count)
+            return false;
+
+        bool newer = false;
+        foreach (var file in next.Components)
+        {
+            var installed = saved.Components.SingleOrDefault(c => c.Id == file.Id);
+            if (installed is null || next.Previous.GetValueOrDefault(file.Id) != installed.Sha256) return false;
+            var change = BuildComparison.Compare(installed, file);
+            if (change == BuildChange.Newer) newer = true;
+            else if (change != BuildChange.Identical) return false;
+        }
+        return newer;
+    }
+
     public static string PublishedSwitchNotice(ReplicationState local, InstallPlan plan)
     {
         var current = local.Components.FirstOrDefault(c => c.Id == "hub")?.ProductVersion ?? plan.InstalledVersion ?? "unknown";
@@ -98,7 +126,7 @@ public sealed class InstallerPresenter
     {
         try
         {
-            if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path)) return "Choose an existing installation folder.";
+            if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path)) return "Choose a destination — the MusicBee Plugins folder to install into.";
             FeedValidation.UnderRoot(path, "mb_MBXHub.dll");
             // Request directory add-file access without creating a probe or installation file.
             using var handle = CreateFile(path, 2, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);

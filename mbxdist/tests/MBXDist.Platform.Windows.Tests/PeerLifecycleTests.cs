@@ -89,6 +89,61 @@ public sealed class PeerLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task Only_a_newer_build_of_the_applied_selection_is_a_routine_update()
+    {
+        var first = Review();
+        Assert.False(InstallerPresenter.IsRoutineUpdate(first, null));
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(first)).ExitCode);
+        var saved = new StateStore(Config).Load().Replication!;
+        Assert.False(InstallerPresenter.IsRoutineUpdate(Review(), saved));
+
+        _source.Build = "B";
+        var update = Review();
+        Assert.True(InstallerPresenter.IsRoutineUpdate(update, saved));
+        Assert.False(InstallerPresenter.IsRoutineUpdate(update, saved with { HubId = "other-hub" }));
+        Assert.False(InstallerPresenter.IsRoutineUpdate(update, saved with { Destination = Path.Combine(_dir, "Other") }));
+        Assert.False(InstallerPresenter.IsRoutineUpdate(update, saved with { Pending = true }));
+        Assert.False(InstallerPresenter.IsRoutineUpdate(Review(cast: true), saved));
+
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(update)).ExitCode);
+        _source.Build = "A";
+        Assert.False(InstallerPresenter.IsRoutineUpdate(Review(), new StateStore(Config).Load().Replication));
+    }
+
+    [Fact]
+    public async Task A_second_window_switching_sources_requires_a_new_confirmation()
+    {
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(Review())).ExitCode);
+        var store = new StateStore(Config);
+        var original = store.Load();
+        _source.Build = "B";
+        Assert.True(InstallerPresenter.CanUpdateDirectly(Review(), original));
+
+        var other = store.Load();
+        other.Replication = other.Replication! with { HubId = "another-hub" };
+        store.Save(other);
+        var latest = Review();
+        Assert.False(InstallerPresenter.CanUpdateDirectly(latest, original));
+        Assert.False(InstallerPresenter.CanUpdateDirectly(latest, other));
+
+        new InstallerPreferences(true, "", "another-hub", Path.Combine(_dir, "Wrong"), false, false)
+            .Save(Config, other);
+        Assert.Equal(Plugins, InstallerPreferences.Load(Config, other)!.Destination);
+    }
+
+    [Fact]
+    public async Task Missing_or_changed_installed_files_require_review_even_with_a_newer_offer()
+    {
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(Review())).ExitCode);
+        var saved = new StateStore(Config).Load().Replication!;
+        _source.Build = "B";
+        File.Delete(Target("shell"));
+        Assert.False(InstallerPresenter.IsRoutineUpdate(Review(), saved));
+        File.WriteAllText(Target("shell"), "shell:9");
+        Assert.False(InstallerPresenter.IsRoutineUpdate(Review(), saved));
+    }
+
+    [Fact]
     public async Task Fresh_install_preserves_preferences_and_repairs_from_cache_offline()
     {
         var unrelated = Path.Combine(Plugins, "settings.json");

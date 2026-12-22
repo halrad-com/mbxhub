@@ -10,7 +10,7 @@ public sealed partial class InstallerForm
 {
     private readonly Button _scanAgain = new() { Text = "Scan &again", AutoSize = true };
     private readonly CheckBox _sharingOnly = new() { Text = "S&haring only", AutoSize = true, Margin = new Padding(10, 6, 6, 3) };
-    private readonly Button _browseSource = new() { Text = "Browse for &folder…", AutoSize = true };
+    private readonly Button _browseSource = new() { Text = "Choose &source…", AutoSize = true };
     private readonly Label _sourcePath = Note("Source folder");
     private readonly Label _details = Note("Running build and TrueDat results");
     private readonly ListView _hubs = new()
@@ -36,6 +36,8 @@ public sealed partial class InstallerForm
     private CancellationTokenSource? _scan;
     private ReplicationPlan? _replication;
     private bool _redrawing;
+    private string? _preferredHubId;
+    private readonly Label _preferenceError = Note("Remember selection");
     private bool IsPeer => _sources.SelectedItem is InstallerPresenter.Peer;
     private DiscoveredHub? Selection => _hubs.SelectedItems.Count == 1 ? _hubs.SelectedItems[0].Tag as DiscoveredHub : null;
 
@@ -49,22 +51,24 @@ public sealed partial class InstallerForm
         Row(_hubs);
         Row(_details);
         Row(_sourcePath);
+        _preferenceError.Visible = false;
+        Row(_preferenceError);
         _choices.Controls.AddRange([new Label { Text = "MBXHub + Shell", AutoSize = true, Margin = new Padding(3, 4, 14, 3) }, _cast, _go]);
         Row(_choices);
         _components.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
         _components.DefaultCellStyle.Padding = new Padding(3, 1, 3, 1);
-        foreach (var (name, weight) in new[] { ("File", 19), ("Installed", 29), ("Offered", 29), ("Action", 23) })
+        foreach (var (name, weight) in new[] { ("File", 16), ("Installed", 34), ("Offered", 34), ("Action", 16) })
             _components.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = name, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable });
         Row(_components);
         _scanAgain.Click += async (_, _) => await ScanAsync();
         _browseSource.Click += async (_, _) =>
         {
-            using var picker = new FolderBrowserDialog { Description = "Choose the folder containing the installed MBXHub files",
+            using var picker = new FolderBrowserDialog { Description = "Source — copy from this build folder or its publish subfolder",
                 UseDescriptionForTitle = true, SelectedPath = _presenter.SourceFolder, ShowNewFolderButton = false };
             if (picker.ShowDialog(this) != DialogResult.OK) return;
             _presenter.SelectSourceFolder(picker.SelectedPath);
             if (IsPeer) _sources.SelectedItem = InstallerPresenter.Internal;
-            else await ReviewAsync();
+            else await ReviewSelectionAsync();
         };
         _sharingOnly.CheckedChanged += async (_, _) =>
         {
@@ -74,10 +78,35 @@ public sealed partial class InstallerForm
         };
         _hubs.SelectedIndexChanged += async (_, _) =>
         {
-            if (!_redrawing && _scan is null && IsPeer) await ReviewAsync();
+            if (_redrawing || _scan is not null || !IsPeer) return;
+            if (Selection is { Advertised: true, Conflict: false } selected)
+                _preferredHubId = selected.HubId;
+            await ReviewSelectionAsync();
         };
-        _cast.CheckedChanged += async (_, _) => await ReviewAsync();
-        _go.CheckedChanged += async (_, _) => await ReviewAsync();
+        _cast.CheckedChanged += async (_, _) => await ReviewSelectionAsync();
+        _go.CheckedChanged += async (_, _) => await ReviewSelectionAsync();
+    }
+
+    private async Task ReviewSelectionAsync()
+    {
+        RememberSelection();
+        await ReviewAsync();
+    }
+
+    private void RememberSelection()
+    {
+        if (!_loaded || _presenter.Busy || _sources.SelectedItem is not string || _state.Replication?.Pending == true) return;
+        try
+        {
+            new InstallerPreferences(IsPeer, _presenter.SourceFolder, _preferredHubId,
+                _presenter.Destination, _cast.Checked, _go.Checked).Save(_config, _state);
+            _preferenceError.Visible = false;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            _preferenceError.Text = $"Could not remember these choices. {ex.Message}";
+            _preferenceError.Visible = true;
+        }
     }
 
     private async Task ChangeSourceAsync()
@@ -89,6 +118,8 @@ public sealed partial class InstallerForm
         _hubs.Visible = _details.Visible = _scanAgain.Visible = _sharingOnly.Visible = IsPeer;
         _sourcePath.Visible = local && !IsPeer;
         _browseSource.Visible = _choices.Visible = _components.Visible = local;
+        _browseSource.Text = IsPeer ? "Use a source &folder…" : "Choose &source…";
+        _components.Height = Math.Max(201, _components.ColumnHeadersHeight + 4 * (Font.Height + 10) + 8);
         _apply.Visible = _sources.SelectedItem is not null;
         if (local && WindowState == FormWindowState.Normal)
         {
@@ -138,7 +169,7 @@ public sealed partial class InstallerForm
             _found.Clear();
             foreach (var hub in hubs) _found.Add(hub.Endpoint, hub);
             // Only the final scan can tell whether two addresses claim the same preferred ID.
-            DrawHubs(InstallerPresenter.PreferredHub(hubs, _state.Replication?.HubId));
+            DrawHubs(InstallerPresenter.PreferredHub(hubs, _preferredHubId));
         }
         catch (Exception ex)
         {
@@ -202,7 +233,7 @@ public sealed partial class InstallerForm
 
     private void ResetOffer()
     {
-        _apply.Text = "Replicate";
+        _apply.Text = "Review changes…";
         _cast.Enabled = _go.Enabled = false;
         _components.Rows.Clear();
         _components.Columns[2].HeaderText = "Offered";
@@ -228,9 +259,18 @@ public sealed partial class InstallerForm
         }
         else
         {
-            _sourcePath.Text = _presenter.SourceFolder;
-            if (_sourcePath.Text.Length == 0) { _status.Text = "Browse for a local or shared folder containing MBXHub and Shell."; return; }
-            source = new FolderSource(_sourcePath.Text);
+            var folder = _presenter.SourceFolder;
+            _sourcePath.Text = folder.Length == 0 ? "" : $"Copy from  {folder}";
+            if (folder.Length == 0)
+            {
+                _status.Text = "Choose a source build folder, then the destination Plugins folder. MBXDist remembers both.";
+                return;
+            }
+            _status.Text = "Checking the source folder…";
+            var resolved = await Task.Run(() => FolderSource.FromSelection(folder), token);
+            if (token.IsCancellationRequested) return;
+            _sourcePath.Text = $"Copy from  {resolved.Root}";
+            source = resolved;
         }
 
         _status.Text = "Checking the source inventory…";
@@ -278,11 +318,14 @@ public sealed partial class InstallerForm
         foreach (var item in plan.Items)
             _components.Rows.Add(SourceComponent.FileNameFor(item.Id), item.Installed, item.Offered, item.Action);
         _components.ClearSelection();
-        _apply.Text = $"Replicate from {name.Replace("&", "&&")}";
+        var routine = InstallerPresenter.CanUpdateDirectly(plan, _state);
+        _apply.Text = routine ? "Update" : !plan.HasChanges && plan.Blocker is null ? "Up to date" : "Review changes…";
         _apply.Enabled = _presenter.AcceptReview(revision, plan.HasChanges, plan.Blocker);
         if (_apply.Enabled) _replication = plan;
         _status.Text = plan.Blocker ?? plan.Warning ?? (plan.HasChanges
-            ? "Review the selected files before replicating." : "The selected files are up to date.");
+            ? routine ? "A newer build is available. Update installs the files shown above."
+                      : "Review the selected files and destination before installing."
+            : "The selected files are up to date.");
     }
 
     private bool ConfirmReplication(ReplicationPlan plan)
@@ -290,10 +333,10 @@ public sealed partial class InstallerForm
         var source = plan.Source is PeerSource peer ? $"{peer.Hub.Name} ({Address(peer.Hub)})" : plan.Intent.Folder;
         var lines = plan.Items.Where(item => item.Selected).Select(item =>
             $"{SourceComponent.FileNameFor(item.Id)}   {item.Action}\n{item.Installed} → {item.Offered}");
-        string text = $"From {source}\nTo {plan.Intent.Destination}\n\n{string.Join("\n\n", lines)}";
+        string text = $"Source — copy from {source}\nDestination — install to {plan.Intent.Destination}\n\n{string.Join("\n\n", lines)}";
         if (plan.Warning is not null) text += "\n\n" + plan.Warning;
         if (_state.Replication?.Pending == true) text += "\n\nTo finish the pending build instead, choose No and click Finish pending files.";
-        return MessageBox.Show(this, text + "\n\nReplicate these files?", "Review MBXHub files",
+        return MessageBox.Show(this, text + "\n\nInstall these files?", "Review MBXHub files",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }
 }

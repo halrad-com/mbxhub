@@ -14,10 +14,10 @@ public sealed partial class InstallerForm : Form
     private readonly CliOptions _options;
     private readonly InstallerPresenter _presenter = new();
     private readonly ComboBox _sources = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 212, AccessibleName = "Source" };
-    private readonly TextBox _folder = new() { ReadOnly = true, Dock = DockStyle.Fill, AccessibleName = "Installation folder" };
-    private readonly Button _browse = new() { Text = "&Browse…", AutoSize = true };
+    private readonly TextBox _folder = new() { ReadOnly = true, Dock = DockStyle.Fill, AccessibleName = "Destination Plugins folder" };
+    private readonly Button _browse = new() { Text = "Choose &destination…", AutoSize = true };
     private readonly Button _apply = new() { Text = "Install", AutoSize = true, Enabled = false };
-    private readonly Button _review = new() { Text = "&Review again", AutoSize = true };
+    private readonly Button _review = new() { Text = "&Refresh", AutoSize = true };
     private readonly Button _resume = new() { Text = "Finish &pending files", AutoSize = true };
     private readonly Button _verify = new() { Text = "&Verify installed files", AutoSize = true };
     private readonly Label _installed = Note("Installed build");
@@ -77,7 +77,7 @@ public sealed partial class InstallerForm : Form
         location.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         location.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         location.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        location.Controls.Add(new Label { Text = "MusicBee Plugins folder", AutoSize = true, Margin = new Padding(0, 6, 8, 0) });
+        location.Controls.Add(new Label { Text = "Destination (MusicBee Plugins)", AutoSize = true, Margin = new Padding(0, 6, 8, 0) });
         location.Controls.Add(_folder);
         location.Controls.Add(_browse);
         Row(location);
@@ -96,13 +96,26 @@ public sealed partial class InstallerForm : Form
 
         _browse.Click += async (_, _) =>
         {
-            using var dialog = new FolderBrowserDialog { Description = "Choose MusicBee's Plugins folder", UseDescriptionForTitle = true, SelectedPath = _presenter.Destination, ShowNewFolderButton = true };
+            using var dialog = new FolderBrowserDialog { Description = "Destination — install to this MusicBee Plugins folder", UseDescriptionForTitle = true, SelectedPath = _presenter.Destination, ShowNewFolderButton = true };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            if (InstallerPreferences.OwnedDestination(_state) is { } owned &&
+                !string.Equals(Path.TrimEndingDirectorySeparator(dialog.SelectedPath),
+                    Path.TrimEndingDirectorySeparator(owned), StringComparison.OrdinalIgnoreCase))
+            {
+                _status.Text = $"This config already manages {owned}. Use a separate config for another installation.";
+                return;
+            }
             _presenter.SelectFolder(dialog.SelectedPath);
             _folder.Text = _presenter.Destination;
+            RememberSelection();
             await ReviewAsync();
         };
-        _sources.SelectedIndexChanged += async (_, _) => { if (_loaded) await ChangeSourceAsync(); };
+        _sources.SelectedIndexChanged += async (_, _) =>
+        {
+            if (!_loaded) return;
+            RememberSelection();
+            await ChangeSourceAsync();
+        };
         _review.Click += async (_, _) => await ReviewAsync();
         _apply.Click += async (_, _) => await RunOperationAsync(Operation.Apply);
         _resume.Click += async (_, _) => await RunOperationAsync(Operation.Resume);
@@ -121,12 +134,18 @@ public sealed partial class InstallerForm : Form
                 // Resolve preferences before starting discovery. No public update check on startup.
                 await ReadStateAsync();
                 if (IsDisposed) return;
-                _presenter.SelectSourceFolder(_state.Replication?.Folder);
-                _presenter.SelectFolder(_state.Replication?.Destination ?? _state.TargetRoots.GetValueOrDefault("musicbee-plugins"));
+                var draft = options.Channel is null ? InstallerPreferences.Load(_config, _state) : null;
+                _presenter.SelectSourceFolder(draft?.Folder ?? _state.Replication?.Folder);
+                _presenter.SelectFolder(draft?.Destination ?? _state.Replication?.Destination ?? _state.TargetRoots.GetValueOrDefault("musicbee-plugins"));
                 _folder.Text = _presenter.Destination;
-                _cast.Checked = _state.Replication?.Cast == true;
-                _go.Checked = _state.Replication?.Go == true;
-                _sources.SelectedItem = InstallerPresenter.InitialSource(releases, _state, options.Channel);
+                _cast.Checked = draft?.Cast ?? _state.Replication?.Cast == true;
+                _go.Checked = draft?.Go ?? _state.Replication?.Go == true;
+                _preferredHubId = draft?.HubId ?? _state.Replication?.HubId;
+                _sources.Width = _sources.Items.Cast<object>().Max(item =>
+                    TextRenderer.MeasureText(item.ToString(), _sources.Font).Width) + SystemInformation.VerticalScrollBarWidth + 16;
+                _sources.SelectedItem = draft is null
+                    ? InstallerPresenter.InitialSource(releases, _state, options.Channel)
+                    : draft.Peer ? InstallerPresenter.Peer : InstallerPresenter.Internal;
                 _loaded = _inputs.Enabled = true;
                 await ChangeSourceAsync();
                 if (!IsDisposed && _sources.SelectedItem is null) _sources.DroppedDown = true;
@@ -221,7 +240,8 @@ public sealed partial class InstallerForm : Form
         if (operation == Operation.Apply)
         {
             if (published is null && local is null) return;
-            if (local is not null && !ConfirmReplication(local)) return;
+            if (local is not null && !InstallerPresenter.CanUpdateDirectly(local, _state)
+                && !ConfirmReplication(local)) return;
             if (published is not null && _state.Replication is { } previous &&
                 MessageBox.Show(this, InstallerPresenter.PublishedSwitchNotice(previous, published), "Switch to a published channel",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
@@ -243,6 +263,8 @@ public sealed partial class InstallerForm : Form
         _progress.Visible = true;
         _status.Text = operation == Operation.Verify ? "Verifying recorded files…" : "Checking files…";
         bool handedOff = false;
+        bool refreshLocal = false;
+        bool verified = false;
         try
         {
             var progress = new Progress<InstallProgress>(p => { if (_presenter.Busy) _status.Text = p.Message; });
@@ -254,6 +276,8 @@ public sealed partial class InstallerForm : Form
                 _ => ApplyPublishedAsync(published!, progress)
             });
             handedOff = result.HandedOff;
+            verified = operation == Operation.Verify && result.ExitCode == 0;
+            refreshLocal = result.ExitCode == 0 && _sources.SelectedItem is string;
             _status.Text = result.Text;
             if (result.ExitCode == 20) _status.Text += "\nClose the program holding the file and retry.";
         }
@@ -266,11 +290,17 @@ public sealed partial class InstallerForm : Form
         if (handedOff) { Close(); return; }
 
         // Even a failed placement may have saved recoverable intent. Require a fresh review.
-        _components.Rows.Clear();
         try
         {
             await ReadStateAsync();
-            if (!IsDisposed) _inputs.Enabled = true;
+            if (IsDisposed) return;
+            _inputs.Enabled = true;
+            if (refreshLocal)
+            {
+                await ReviewAsync();
+                if (verified && !IsDisposed && !_presenter.Busy)
+                    _status.Text = "Recorded files verified. " + _status.Text;
+            }
         }
         catch (Exception ex) { if (!IsDisposed) _status.Text += "\n" + ex.Message; }
     }

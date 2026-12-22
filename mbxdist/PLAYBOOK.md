@@ -36,13 +36,15 @@ $plugins
 & $client gui --config $config --no-self-update
 ```
 
-Use **Browse** beside **MusicBee Plugins folder** to select the printed destination. Keep the source and destination separate. A config belongs to one installation. To repeat with a different destination, create a new trial. To test switching sources or resuming a transfer, reuse the same config and destination.
+Use **Choose destination…** to select the printed Plugins folder. This is where the files will be installed. Keep the source and destination separate. A config belongs to one installation. To repeat with a different destination, create a new trial. To test switching sources or resuming a transfer, reuse the same config and destination.
 
 ### A. Pull loose files from a build folder
 
-1. Select **Internal (Folder)** → **Browse for folder**. Choose the directory that directly contains the signed files, for example `\\build-pc\builds\current\publish`. If you chose a parent directory, open its `publish` subfolder. A local directory works the same way.
+1. In **Internal (Folder)**, click **Choose source…** and choose the folder to copy from. Try the build root first, for example `\\build-pc\builds\current`. If it has no core files or pending core replacements, MBXDist looks in `publish`. Check the **Copy from** path. You can also choose the directory containing the signed pair directly.
 2. Check that `mb_MBXHub.dll` and `MBXHub.exe` have matching numeric and product versions. The optional files are `mb_MBXCast.dll` and `mbxgo.exe`. Other files, including MBXDist itself, are ignored. A pending replacement for a recognized file blocks the source.
-3. Review the versions and actions, select the optional components you want, and confirm **Replicate from folder**. Verify the result below. Use **Review again** with unchanged files and confirm the client proposes no further changes.
+3. Select the optional components you want. Close the window before applying and reopen it with the same `--config`. Confirm that both paths, the selections and the proposed actions return without any folder prompts.
+4. Click **Review changes…**, check the source and destination, then confirm the first installation. Verify the result below. Reopen the window with the same config. Expect **Up to date**.
+5. Offer a newer signed build from the same source. On reopening, expect **Update**. One click should apply the reviewed upgrade without another confirmation. Replacing a local file, adding an optional component, changing sources or offering an older build must require review or block the change.
 
 **If the core pair is rejected**, compare both files' full `ProductVersion` strings. Matching numeric versions alone are insufficient. The Preview 0.5.5.4 EV4 package, for example, passes validation against its channel hashes but has a `-dirty` suffix on the Shell's source stamp only. Use that package through its channel. For a folder or sharing Hub, use a signed pair with identical full stamps.
 
@@ -51,7 +53,7 @@ Use **Browse** beside **MusicBee Plugins folder** to select the printed destinat
 1. Deploy a signed matching pair to the source with your usual scripts. Start the Hub with LAN discovery and remote REST access enabled. Leave sharing off for the first scan.
 2. On the receiver, choose **Peer (Local network)** and clear **Sharing only**. The receiver can scan while MusicBee is closed. Check the running version, address, port and permitted TrueDat summary. A Hub without an offer can still display scan information.
 3. On the source, open **MBXHub settings → API Access → Access Profile → Remote Control** in MusicBee and select **Share installed builds with MBXDist**. On the receiver, select **Scan again**, then select the source. Expect **Advertised** to become **Available** after inventory validation. Review duplicate IDs by address and port. If access is required, use an authorized folder source.
-4. Compare the running build with the versions offered on disk. Choose the optional components and confirm **Replicate from…**. Verify the result. Disable sharing on the source and rescan. It should stop offering files and refuse further downloads.
+4. Compare the running build with the versions offered on disk. Choose the optional components and confirm the initial install with **Review changes…**. Verify the result. Disable sharing on the source and rescan. It should stop offering files and refuse further downloads.
 5. For a three-machine trial, use a second disposable MusicBee installation as the receiver. Run its newly installed Hub and enable sharing there before selecting it as the source on the third machine. Replication does not enable sharing automatically.
 
 For TrueDat, compare the displayed counts to the Hub's published catalog or store entries. **Current** and **Behind** compare generations on that Hub. An adopted store may have counts without a scan time. A partial list scan, a folder scan or a later export can change what the last recorded time means. See [Read the TrueDat column](README.md#read-the-truedat-column). No analysis files are transferred.
@@ -158,4 +160,4 @@ The app embeds `Embedded/releases.json`, containing channel catalogs and exact v
 
 The current core payloads are `mb_MBXHub.dll` and `MBXHub.exe`, both placed together in MusicBee's Plugins folder. The local channel records identify Stable 0.5.5.3 and Preview 0.5.5.4. Their resource URLs are `core/<version>/<filename>` relative to the configured feed. These paths are not asserted to exist on the public feed. Stage copies of the exact signed files at these paths and validate before any signing or publication step.
 
-For a disposable GUI test, use `mbxdist.exe gui --config <absolute-test-state.json> --feed <test-http-url> --no-self-update`. Browse to a disposable folder, verify both available versions, install Stable, switch to Preview, then deliberately return to Stable. Record versions, signatures, hashes, progress, pending behavior, and exit/result evidence. Do not use the operator's real MusicBee installation for this test.
+For a disposable GUI test, use `mbxdist.exe gui --config <absolute-test-state.json> --feed <test-http-url> --no-self-update`. Use **Choose destination…** to select a disposable folder, verify both available versions, install Stable, switch to Preview, then deliberately return to Stable. Record versions, signatures, hashes, progress, pending behavior, and exit/result evidence. Do not use the operator's real MusicBee installation for this test.

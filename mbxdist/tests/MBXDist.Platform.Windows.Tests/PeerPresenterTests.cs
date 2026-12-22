@@ -12,11 +12,11 @@ public sealed class PeerPresenterTests
         new StoreScanSummary(true, "store", 14094, 14118, 13, 13, "current", "scan", Now.AddHours(-2)));
 
     [Fact]
-    public void First_use_needs_a_source_without_a_catalog_and_defaults_to_stable_with_one()
+    public void First_use_defaults_to_folder_without_a_catalog_and_stable_with_one()
     {
         var releases = new ReleaseIndex();
         var state = new LocalState();
-        Assert.Null(InstallerPresenter.InitialSource(releases, state, null));
+        Assert.Equal(InstallerPresenter.Internal, InstallerPresenter.InitialSource(releases, state, null));
         releases.Channels.Add(ReleaseChannel.Stable, new());
         Assert.Equal(ReleaseChannel.Stable, InstallerPresenter.InitialSource(releases, state, null));
         state.Replication = new("a", null, "ATOM", @"C:\MusicBee\Plugins", false, false, "snapshot", [], new(), false);
@@ -24,6 +24,39 @@ public sealed class PeerPresenterTests
         state.Replication = state.Replication with { HubId = null, Folder = @"\\host\Plugins" };
         Assert.Equal(InstallerPresenter.Internal, InstallerPresenter.InitialSource(releases, state, null));
         Assert.Equal(ReleaseChannel.Stable, InstallerPresenter.InitialSource(releases, state, ReleaseChannel.Stable));
+    }
+
+    [Fact]
+    public void Remember_choices_before_install_without_owning_a_destination_or_overriding_newer_state()
+    {
+        var temp = Directory.CreateTempSubdirectory("mbxdist-choices-");
+        try
+        {
+            var config = Path.Combine(temp.FullName, "trial.json");
+            var state = new LocalState();
+            var sourceOnly = new InstallerPreferences(false, @"\\server\build", null, "", false, false);
+            sourceOnly.Save(config, state);
+            Assert.Equal(sourceOnly, InstallerPreferences.Load(config, new LocalState()));
+            var setup = sourceOnly with { Destination = temp.FullName, Cast = true, Go = true };
+            setup.Save(config, state);
+            Assert.Equal(setup, InstallerPreferences.Load(config, new LocalState()));
+            Assert.Null(InstallerPreferences.Load(config + ".second", state));
+            Assert.False(File.Exists(config));
+            Assert.Empty(state.TargetRoots);
+            Assert.Null(state.Replication);
+            state.Channel = ReleaseChannel.Preview;
+            Assert.Null(InstallerPreferences.Load(config, state));
+            var peer = setup with { Peer = true, HubId = "test-hub" };
+            peer.Save(config, state);
+            Assert.Equal(peer, InstallerPreferences.Load(config, state));
+            state.PendingChannel = ReleaseChannel.Stable;
+            peer.Save(config, state);
+            Assert.Null(InstallerPreferences.Load(config, state));
+            state.PendingChannel = null;
+            File.WriteAllText(Path.Combine(config + ".work", "selection.json"), "{");
+            Assert.Null(InstallerPreferences.Load(config, state));
+        }
+        finally { temp.Delete(true); }
     }
 
     [Fact]

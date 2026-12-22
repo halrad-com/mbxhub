@@ -19,6 +19,24 @@ public sealed class FolderSource : IReplicationSource
         Root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
     }
 
+    // Only a new folder selection may resolve to a build's publish subfolder.
+    // Recovery always uses the exact directory recorded with the installed files.
+    public static FolderSource FromSelection(string path)
+    {
+        var selected = new FolderSource(path);
+        if (!Directory.Exists(selected.Root))
+            throw new DirectoryNotFoundException("Source folder unavailable. Reconnect the share or choose another source.");
+
+        static bool HasCoreFile(string root) =>
+            new[] { "mb_MBXHub.dll", "MBXHub.exe" }.Any(name =>
+                File.Exists(Path.Combine(root, name)) || File.Exists(Path.Combine(root, name + ".pending")));
+
+        if (HasCoreFile(selected.Root)) return selected;
+        var publish = FeedValidation.UnderRoot(selected.Root, "publish");
+        if (HasCoreFile(publish)) return new FolderSource(publish);
+        throw new InvalidDataException("Choose a source containing mb_MBXHub.dll and MBXHub.exe, directly or in its publish subfolder.");
+    }
+
     // Windows path and PE metadata APIs can block on a network share. Keep them off the window thread.
     public Task<SourceInventory> ReadInventoryAsync(CancellationToken ct) =>
         Task.Run(() => ReadAsync(ct), ct);
@@ -42,6 +60,9 @@ public sealed class FolderSource : IReplicationSource
             components.Add(new SourceComponent(id, NumericVersion(info), info.ProductVersion ?? "",
                 file.Length, Convert.ToHexStringLower(hash)));
         }
+
+        if (!components.Any(c => c.Id == "hub") || !components.Any(c => c.Id == "shell"))
+            throw new InvalidDataException("The source must contain both mb_MBXHub.dll and MBXHub.exe.");
 
         var idHash = SHA256.HashData(Encoding.UTF8.GetBytes(Root.ToUpperInvariant()));
         var key = "folder-" + Convert.ToHexStringLower(idHash);
