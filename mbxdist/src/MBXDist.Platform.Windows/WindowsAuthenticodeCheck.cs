@@ -19,79 +19,102 @@ public sealed class WindowsAuthenticodeCheck : ISignatureCheck
 
     public SignatureResult Check(string filePath)
     {
-        bool trusted = IsTrusted(filePath);
-        // The thumbprint is reported whenever a signer cert can be read; trust gates acceptance in the policy.
-        string? thumbprintSha256 = TryGetSha256Thumbprint(filePath);
-        return new SignatureResult(trusted, thumbprintSha256);
-    }
-
-    private static bool IsTrusted(string filePath)
-    {
-        var fileInfo = new WINTRUST_FILE_INFO
+        var file = new WINTRUST_FILE_INFO
         {
             cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(),
-            pcwszFilePath = filePath,
-            hFile = IntPtr.Zero,
-            pgKnownSubject = IntPtr.Zero
+            pcwszFilePath = filePath
         };
-        IntPtr pFile = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_FILE_INFO>());
+        var pFile = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_FILE_INFO>());
         try
         {
-            Marshal.StructureToPtr(fileInfo, pFile, false);
-
-            var data = new WINTRUST_DATA
-            {
-                cbStruct = (uint)Marshal.SizeOf<WINTRUST_DATA>(),
-                pPolicyCallbackData = IntPtr.Zero,
-                pSIPClientData = IntPtr.Zero,
-                dwUIChoice = WTD_UI_NONE,
-                fdwRevocationChecks = WTD_REVOKE_NONE,
-                dwUnionChoice = WTD_CHOICE_FILE,
-                pFile = pFile,
-                dwStateAction = WTD_STATEACTION_VERIFY,
-                hWVTStateData = IntPtr.Zero,
-                pwszURLReference = IntPtr.Zero,
-                dwProvFlags = 0,
-                dwUIContext = 0,
-                pSignatureSettings = IntPtr.Zero
-            };
-            IntPtr pData = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_DATA>());
-            try
-            {
-                Marshal.StructureToPtr(data, pData, false);
-                int result = WinVerifyTrust(IntPtr.Zero, GenericVerifyV2, pData);
-
-                // close state
-                data = Marshal.PtrToStructure<WINTRUST_DATA>(pData);
-                data.dwStateAction = WTD_STATEACTION_CLOSE;
-                Marshal.StructureToPtr(data, pData, false);
-                WinVerifyTrust(IntPtr.Zero, GenericVerifyV2, pData);
-
-                return result == 0; // 0 == trusted
-            }
-            finally { Marshal.FreeHGlobal(pData); }
+            Marshal.StructureToPtr(file, pFile, false);
+            try { return Verify(pFile); }
+            finally { Marshal.DestroyStructure<WINTRUST_FILE_INFO>(pFile); }
         }
         finally { Marshal.FreeHGlobal(pFile); }
     }
 
-    /// <summary>Reads the embedded Authenticode signer certificate and returns its <b>SHA-256</b> hash.
-    /// Deliberately not <c>cert.Thumbprint</c>, which is SHA-1 and collision-broken — see
-    /// <see cref="SignatureResult"/>.</summary>
-    private static string? TryGetSha256Thumbprint(string filePath)
+    private static SignatureResult Verify(IntPtr pFile)
     {
+        var data = new WINTRUST_DATA
+        {
+            cbStruct = (uint)Marshal.SizeOf<WINTRUST_DATA>(),
+            dwUIChoice = WTD_UI_NONE,
+            fdwRevocationChecks = WTD_REVOKE_NONE,
+            dwUnionChoice = WTD_CHOICE_FILE,
+            pFile = pFile,
+            dwStateAction = WTD_STATEACTION_VERIFY
+        };
+        int result = WinVerifyTrust(IntPtr.Zero, GenericVerifyV2, ref data);
         try
         {
-            using var cert = new X509Certificate2(X509Certificate.CreateFromSignedFile(filePath));
-            return cert.GetCertHashString(HashAlgorithmName.SHA256);
+            // The signer can still be available for diagnostics when Windows rejects the signature.
+            return new SignatureResult(result == 0, TryGetSha256Thumbprint(data.hWVTStateData));
         }
-        catch
+        finally
         {
-            return null; // unsigned or unreadable
+            data.dwStateAction = WTD_STATEACTION_CLOSE;
+            WinVerifyTrust(IntPtr.Zero, GenericVerifyV2, ref data);
         }
     }
 
-    [DllImport("wintrust.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern int WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid pgActionID, IntPtr pWVTData);
+    private static string? TryGetSha256Thumbprint(IntPtr state)
+    {
+        // These pointers belong to the open trust state. Select the primary signer and its leaf
+        // certificate so the pin identifies the signer Windows evaluated, never a timestamp signer.
+        if (state == IntPtr.Zero) return null;
+        var provider = WTHelperProvDataFromStateData(state);
+        if (provider == IntPtr.Zero) return null;
+        var signer = WTHelperGetProvSignerFromChain(provider, 0, false, 0);
+        if (signer == IntPtr.Zero) return null;
+        var leaf = WTHelperGetProvCertFromChain(signer, 0);
+        if (leaf == IntPtr.Zero) return null;
+        var entry = Marshal.PtrToStructure<CRYPT_PROVIDER_CERT_PREFIX>(leaf);
+        if (entry.cbStruct < Marshal.SizeOf<CRYPT_PROVIDER_CERT_PREFIX>() || entry.pCert == IntPtr.Zero) return null;
+        var context = Marshal.PtrToStructure<CERT_CONTEXT_PREFIX>(entry.pCert);
+        if (context.pbCertEncoded == IntPtr.Zero || context.cbCertEncoded is 0 or > int.MaxValue) return null;
+
+        var encoded = new byte[(int)context.cbCertEncoded];
+        Marshal.Copy(context.pbCertEncoded, encoded, 0, encoded.Length);
+        try
+        {
+            using var cert = X509CertificateLoader.LoadCertificate(encoded);
+            return cert.GetCertHashString(HashAlgorithmName.SHA256);
+        }
+        catch (CryptographicException)
+        {
+            return null; // The pin policy rejects a missing thumbprint.
+        }
+    }
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern int WinVerifyTrust(IntPtr hwnd, in Guid pgActionID, ref WINTRUST_DATA pWVTData);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperProvDataFromStateData(IntPtr state);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperGetProvSignerFromChain(IntPtr provider, uint signerIndex,
+        [MarshalAs(UnmanagedType.Bool)] bool counterSigner, uint counterSignerIndex);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperGetProvCertFromChain(IntPtr signer, uint certIndex);
+
+    // Only the leading fields of these read-only Windows SDK structures are needed.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CRYPT_PROVIDER_CERT_PREFIX
+    {
+        public uint cbStruct;
+        public IntPtr pCert;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CERT_CONTEXT_PREFIX
+    {
+        public uint dwCertEncodingType;
+        public IntPtr pbCertEncoded;
+        public uint cbCertEncoded;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WINTRUST_FILE_INFO
