@@ -12,6 +12,7 @@ internal sealed class MusicBeeDestination
     private readonly Dictionary<string, List<Copy>> _copies = new();
     public List<string> Libraries { get; } = new();
     public string? SuggestedLibrary { get; private set; }
+    public string? SuggestedTrueDat { get; private set; }
     public bool Incomplete { get; private set; }
     public IEnumerable<string> Duplicates => _copies.Where(x => x.Value.Count > 1).Select(x => x.Key);
     public IReadOnlyList<Copy> Copies(string id) => _copies.TryGetValue(id, out var found) ? found : [];
@@ -117,6 +118,9 @@ internal sealed class MusicBeeDestination
         while (queue.TryDequeue(out var entry)) Inspect(entry.Folder, entry.Depth);
         // Include explicitly selected locations even when they are outside the installation.
         foreach (var id in SourceComponent.FolderIds) Inspect(folders.For(plugins, id), -1);
+        // Portable MusicBee can keep TrueDat outside its libraries. Do not infer a target from a backup.
+        var appData = Path.Combine(root, "AppData", "TrueDat");
+        Inspect(appData, -1);
         result.Libraries.Sort(Paths);
         var layout = folders.Layout ?? InstallManifest.Default;
         var tools = layout.Roles.Where(id => !layout.PeerRoles.Contains(id) && !layout.Helpers.Contains(id)).ToArray();
@@ -131,6 +135,8 @@ internal sealed class MusicBeeDestination
                     withTools.Add(library);
             }
         }
+        if (!result.Incomplete && result.Copies("truedat") is [var only] && Paths.Equals(only.Folder, appData))
+            result.SuggestedTrueDat = only.Folder;
         result.SuggestedLibrary = result.Libraries.Count == 1 ? result.Libraries[0]
             : withTools.Count == 1 ? withTools[0] : null;
         Trace.TraceInformation("Scanned {0} folders. Found {1} libraries and {2} duplicate filenames.",

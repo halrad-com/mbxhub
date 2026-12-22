@@ -16,7 +16,12 @@ public sealed partial class InstallerForm : Form
     private readonly ComboBox _sources = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 212, AccessibleName = "Source" };
     private readonly ComboBox _folder = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, AccessibleName = "Install to MusicBee Plugins" };
     private readonly ComboBox _library = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 345, AccessibleName = "Library for TrueDat and DiffyCat" };
-    private readonly Label _libraryLabel = Note("Library for tools");
+    private readonly Label _libraryLabel = Note("Default library");
+    private readonly ComboBox _trueDatFolder = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, AccessibleName = "Install TrueDat and its four helpers to" };
+    private readonly Button _browseTrueDat = new() { Text = "Choose TrueDat &folder…", AutoSize = true };
+    private readonly TableLayoutPanel _trueDatLocation = new() { AutoSize = true, ColumnCount = 3, Dock = DockStyle.Fill, Visible = false };
+    private readonly FlowLayoutPanel _actions = new() { Dock = DockStyle.Fill, AutoSize = true, Enabled = false, Margin = Padding.Empty };
+    private bool _suggestTrueDat;
     private readonly LinkLabel _copies = new() { AutoSize = true, Visible = false, AccessibleName = "Duplicate files and scan warnings" };
     private MusicBeeDestination _disk = new();
     private ComponentFolders _folders = new();
@@ -27,7 +32,7 @@ public sealed partial class InstallerForm : Form
         public override string ToString() => Running ? $"{Path}  (running)" : Path;
     }
     private readonly Button _browse = new() { Text = "Choose &destination…", AutoSize = true };
-    private readonly Button _apply = new() { Text = "Install", AutoSize = true, Enabled = false };
+    private readonly Button _apply = new() { Text = "&Install…", AutoSize = true, MinimumSize = new Size(116, 34), Enabled = false };
     private readonly Button _review = new() { Text = "&Refresh", AutoSize = true };
     private readonly Button _resume = new() { Text = "Finish &pending files", AutoSize = true };
     private readonly Button _verify = new() { Text = "&Verify installed files", AutoSize = true };
@@ -94,17 +99,32 @@ public sealed partial class InstallerForm : Form
         location.Controls.Add(_folder);
         location.Controls.Add(_browse);
         Row(location);
-        _libraryLabel.Text = "&Library for tools";
         _libraryLabel.Margin = new Padding(0, 6, 8, 0);
         Row(Line(_libraryLabel, _library));
+        _trueDatLocation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _trueDatLocation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _trueDatLocation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _trueDatLocation.Controls.Add(new Label { Text = "Install TrueDat to", AutoSize = true, Margin = new Padding(0, 6, 8, 0) });
+        _trueDatLocation.Controls.Add(_trueDatFolder);
+        _trueDatLocation.Controls.Add(_browseTrueDat);
+        Row(_trueDatLocation);
         _copies.LinkColor = Color.DarkRed;
         Row(_copies);
         AddPeerControls();
-        Row(Line(_apply, _review, _resume, _verify));
-        _status.Dock = DockStyle.Top;
-        _status.Padding = new Padding(3, 6, 3, 10);
-        body.Controls.AddRange([_status, _progress, _inputs]);
+        // Keep the action and its explanation visible when the file grid needs scrolling.
+        var footer = new TableLayoutPanel
+        {
+            Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1, Padding = new Padding(16, 6, 16, 10)
+        };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _actions.Controls.AddRange([_apply, _review, _resume, _verify]);
+        footer.Controls.Add(_progress);
+        footer.Controls.Add(_status);
+        footer.Controls.Add(_actions);
+        body.Controls.Add(_inputs);
         Controls.Add(body);
+        Controls.Add(footer);
         void WrapLabels()
         {
             var wrap = new Size(Math.Max(260, body.ClientSize.Width - body.Padding.Horizontal - 16), 0);
@@ -114,6 +134,12 @@ public sealed partial class InstallerForm : Form
         WrapLabels();
 
         _browse.Click += async (_, _) => await BrowseMusicBeeAsync();
+        _browseTrueDat.Click += async (_, _) => await BrowseComponentFolderAsync("truedat");
+        _trueDatFolder.SelectionChangeCommitted += async (_, _) =>
+        {
+            if (_trueDatFolder.SelectedItem is string path)
+                await SetComponentFolderAsync("truedat", _trueDatFolder.SelectedIndex == 0 ? null : path);
+        };
         _folder.SelectionChangeCommitted += async (_, _) =>
         {
             if (_folder.SelectedItem is DestinationChoice choice) await SelectMusicBeeAsync(choice.Path);
@@ -158,6 +184,8 @@ public sealed partial class InstallerForm : Form
                 _presenter.SelectSourceFolder(draft?.Folder ?? _state.Replication?.Folder);
                 _presenter.SelectFolder(draft?.Destination ?? _state.Replication?.Destination ?? _state.TargetRoots.GetValueOrDefault("musicbee-plugins"));
                 _folders = draft?.Folders ?? _state.Replication?.Folders ?? new();
+                _suggestTrueDat = _folders.TrueDat is null && draft?.TrueDat != true &&
+                    _state.Replication?.TrueDat != true && _state.Replication?.Pending != true;
                 _trueDat.Checked = draft?.TrueDat ?? _state.Replication?.TrueDat == true;
                 _diffyCat.Checked = draft?.DiffyCat ?? _state.Replication?.DiffyCat == true;
                 _cast.Checked = draft?.Cast ?? _state.Replication?.Cast == true;
@@ -178,7 +206,7 @@ public sealed partial class InstallerForm : Form
                 }
                 await DiscoverDestinationAsync(CancellationToken.None);
                 if (IsDisposed) return;
-                _loaded = _inputs.Enabled = true;
+                _loaded = _inputs.Enabled = _actions.Enabled = true;
                 await ChangeSourceAsync();
                 if (!IsDisposed && _sources.SelectedItem is null) _sources.DroppedDown = true;
             }
@@ -229,7 +257,11 @@ public sealed partial class InstallerForm : Form
                 _status.Text = error;
                 return;
             }
-            if (!SameFolder(path, _presenter.Destination)) _folders = new();
+            if (!SameFolder(path, _presenter.Destination))
+            {
+                _folders = new();
+                _suggestTrueDat = true;
+            }
             _presenter.SelectFolder(path);
             DisplayDestinations();
             _rescan = true;
@@ -294,9 +326,23 @@ public sealed partial class InstallerForm : Form
 
     private void ShowLibraryPicker()
     {
-        _library.Visible = _libraryLabel.Visible = _sources.SelectedItem is InstallerPresenter.Internal && _library.Items.Count > 0;
-        _libraryLabel.Text = _library.Items.Count > 1 && _folders.Library is null
-            ? "Choose a &library for tools" : "&Library for tools";
+        bool local = _sources.SelectedItem is InstallerPresenter.Internal;
+        _library.Visible = _libraryLabel.Visible = local && _library.Items.Count > 1 &&
+            (_trueDat.Checked && _folders.TrueDat is null || _diffyCat.Checked && _folders.DiffyCat is null);
+        _libraryLabel.Text = _folders.Library is null ? "Choose a default library" : "Default library";
+        _trueDatLocation.Visible = local && _trueDat.Checked && _presenter.Destination.Length > 0;
+        if (!_trueDatLocation.Visible) return;
+
+        var defaultPath = (_folders with { TrueDat = null }).For(_presenter.Destination, "truedat");
+        _trueDatFolder.Items.Clear();
+        _trueDatFolder.Items.Add(_disk.Libraries.Count > 1 && _folders.Library is null
+            ? "Choose a default library or a folder…" : defaultPath + " (default)");
+        foreach (var folder in _disk.Copies("truedat").Select(copy => copy.Folder).Append(_folders.TrueDat)
+            .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+            if (!SameFolder(folder, defaultPath) || SameFolder(folder, _folders.TrueDat)) _trueDatFolder.Items.Add(folder);
+        _trueDatFolder.SelectedIndex = _folders.TrueDat is null ? 0 : _trueDatFolder.FindStringExact(_folders.TrueDat);
+        _trueDatFolder.DropDownWidth = Math.Max(_trueDatFolder.Width, _trueDatFolder.Items.Cast<string>()
+            .Max(path => TextRenderer.MeasureText(path, Font).Width + 32));
     }
 
     private void ShowCopies()
@@ -431,7 +477,7 @@ public sealed partial class InstallerForm : Form
 
         CancelScan();
         CancelReview();
-        _inputs.Enabled = false;
+        _inputs.Enabled = _actions.Enabled = false;
         _progress.Visible = true;
         _status.Text = operation == Operation.Verify ? "Verifying recorded files…" : "Checking files…";
         bool handedOff = false;
@@ -466,7 +512,7 @@ public sealed partial class InstallerForm : Form
         {
             await ReadStateAsync();
             if (IsDisposed) return;
-            _inputs.Enabled = true;
+            _inputs.Enabled = _actions.Enabled = true;
             if (refreshLocal)
             {
                 await ReviewAsync();

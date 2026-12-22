@@ -299,6 +299,18 @@ public sealed partial class InstallerForm
         _components.ClearSelection();
     }
 
+    private async Task BrowseComponentFolderAsync(string id)
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = id == "truedat" ? "Install TrueDat and its four helpers in this folder"
+                : $"Install {SourceComponent.FileNameFor(id)} in this folder",
+            UseDescriptionForTitle = true, SelectedPath = _folders.For(_presenter.Destination, id),
+            ShowNewFolderButton = true
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK) await SetComponentFolderAsync(id, dialog.SelectedPath);
+    }
+
     private async void ChooseComponentFolder(string id, int row)
     {
         if (id is "hub" or "shell" || _presenter.Destination.Length == 0)
@@ -309,16 +321,7 @@ public sealed partial class InstallerForm
         if (SourceComponent.HelperIds.Contains(id)) id = "truedat";
         var menu = new ContextMenuStrip();
         menu.Closed += (_, _) => { if (!IsDisposed) BeginInvoke(new Action(menu.Dispose)); else menu.Dispose(); };
-        menu.Items.Add("Change folder…", null, async (_, _) =>
-        {
-            using var dialog = new FolderBrowserDialog
-            {
-                Description = $"Install {SourceComponent.FileNameFor(id)} in this folder",
-                UseDescriptionForTitle = true, SelectedPath = _folders.For(_presenter.Destination, id),
-                ShowNewFolderButton = true
-            };
-            if (dialog.ShowDialog(this) == DialogResult.OK) await SetComponentFolderAsync(id, dialog.SelectedPath);
-        });
+        menu.Items.Add("Change folder…", null, async (_, _) => await BrowseComponentFolderAsync(id));
         menu.Items.Add("Use default", null, async (_, _) => await SetComponentFolderAsync(id, null));
         foreach (var copy in _disk.Copies(id))
         {
@@ -334,9 +337,11 @@ public sealed partial class InstallerForm
     {
         if (folder is not null && InstallerPresenter.ValidateDestination(folder) is { } error)
         {
+            ShowLibraryPicker();
             _status.Text = error;
             return;
         }
+        if (id == "truedat") _suggestTrueDat = false;
         _folders = id switch
         {
             "cast" => _folders with { Cast = folder },
@@ -351,11 +356,33 @@ public sealed partial class InstallerForm
 
     private void ResetOffer()
     {
-        _apply.Text = "Review changes…";
+        _apply.Text = "&Install…";
         _cast.Enabled = _go.Enabled = _trueDat.Enabled = _diffyCat.Enabled = false;
         ShowFiles();
         _components.Columns[2].HeaderText = "Offered";
         _details.Text = "";
+    }
+
+    internal static string? FindBuildFolder(string appFolder, string workingFolder, InstallManifest layout, CancellationToken token)
+    {
+        var starts = new[] { appFolder, workingFolder }.Select(Path.TrimEndingDirectorySeparator).ToArray();
+        var candidates = starts.Concat(starts.Select(Path.GetDirectoryName).OfType<string>());
+        foreach (var folder in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var build = FolderSource.FromSelection(folder, layout);
+                if (!File.Exists(build.PathFor("hub")) || !File.Exists(build.PathFor("shell"))) continue;
+                System.Diagnostics.Trace.TraceInformation("Found a local build in {0}.", build.Root);
+                return build.Root;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                System.Diagnostics.Trace.TraceInformation("Skipped build folder {0}. {1}", folder, ex.Message);
+            }
+        }
+        return null;
     }
 
     private async Task ReviewLocalAsync(int revision, string destination, CancellationToken token)
@@ -372,6 +399,18 @@ public sealed partial class InstallerForm
                 if (token.IsCancellationRequested) return;
             }
         }
+        if (_sources.SelectedItem is InstallerPresenter.Internal && _suggestTrueDat && _presenter.Destination.Length > 0)
+        {
+            if (_disk.SuggestedTrueDat is { } path && _folders.TrueDat is null &&
+                (_folders.Layout ?? InstallManifest.Default).SameLayout(InstallManifest.Default))
+            {
+                _folders = _folders with { TrueDat = path };
+                System.Diagnostics.Trace.TraceInformation("Suggested the existing TrueDat folder {0}.", path);
+                RememberSelection();
+            }
+            _suggestTrueDat = false;
+        }
+        ShowLibraryPicker();
         ResetOffer();
         if (_sources.SelectedItem is null) { _status.Text = "Choose Peer or Internal to see the available builds."; return; }
         IReplicationSource source;
@@ -389,6 +428,14 @@ public sealed partial class InstallerForm
         }
         else
         {
+            if (_presenter.SourceFolder.Length == 0 && _state.Replication?.Pending != true)
+            {
+                _status.Text = "Looking for a build near MBXDist…";
+                var layout = _folders.Layout ?? InstallManifest.Default;
+                var detected = await Task.Run(() => FindBuildFolder(AppContext.BaseDirectory, Environment.CurrentDirectory, layout, token), token);
+                if (token.IsCancellationRequested) return;
+                _presenter.SelectSourceFolder(detected);
+            }
             var folder = _presenter.SourceFolder;
             _sourcePath.Text = folder.Length == 0 ? "" : $"Copy from  {folder}";
             if (folder.Length == 0)
@@ -443,7 +490,7 @@ public sealed partial class InstallerForm
         bool trueDat = !IsPeer && _trueDat.Checked, diffyCat = !IsPeer && _diffyCat.Checked;
         if (trueDat && NeedsLibrary("truedat") || diffyCat && NeedsLibrary("diffycat"))
         {
-            _status.Text = "Several MusicBee libraries were found. Choose the library for the tools or set their folders.";
+            _status.Text = "Choose a default library or select a folder for each tool under Install to.";
             return;
         }
         if (trueDat && !inventory.Components.Any(c => c.Id == "truedat")
@@ -465,12 +512,12 @@ public sealed partial class InstallerForm
         if (token.IsCancellationRequested || !_presenter.CurrentReview(revision)) return;
         ShowFiles(inventory, plan);
         var routine = InstallerPresenter.CanUpdateDirectly(plan, _state);
-        _apply.Text = routine ? "Update" : !plan.HasChanges && plan.Blocker is null ? "Up to date" : "Review changes…";
+        _apply.Text = routine ? "&Update" : !plan.HasChanges && plan.Blocker is null ? "Up to date" : "&Install…";
         _apply.Enabled = _presenter.AcceptReview(revision, plan.HasChanges, plan.Blocker);
         if (_apply.Enabled) _replication = plan;
         _status.Text = plan.Blocker ?? plan.Warning ?? (plan.HasChanges
             ? routine ? "A newer build is available. Update installs the files shown above."
-                      : "Review the selected files and destination before installing."
+                      : "Click Install to review the selected files and confirm their destinations."
             : "The selected files are up to date.");
     }
 
