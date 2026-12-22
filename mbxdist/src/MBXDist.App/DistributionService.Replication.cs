@@ -1,0 +1,416 @@
+using System.Text.Json;
+using MBXDist.Core.Apply;
+using MBXDist.Core.Diff;
+using MBXDist.Core.Model;
+using MBXDist.Core.Net;
+using MBXDist.Core.State;
+using MBXDist.Platform.Windows;
+
+namespace MBXDist.App;
+
+public sealed partial class DistributionService
+{
+    private const string RootId = "musicbee-plugins";
+    private const string CoreId = "halrad.mbxhub.core";
+
+    // Tests supply fixture identities without requiring the signing token.
+    internal Func<string, string, SourceComponent>? FixtureReader { private get; init; }
+
+    private SourceComponent Read(string id, string path)
+        => FixtureReader?.Invoke(id, path) ?? new ComponentIdentity(_signature, _policy).Read(id, path);
+
+    private static string Target(string root, string id)
+    {
+        var name = SourceComponent.FileNameFor(id);
+        FeedValidation.UnderRoot(root, name + ".pending");
+        return FeedValidation.UnderRoot(root, name);
+    }
+
+    private static void ValidateIntent(ReplicationState intent)
+    {
+        new SourceInventory(intent.HubId ?? "folder", intent.Name, intent.SnapshotId, intent.Components).Validate();
+        if (!Directory.Exists(intent.Destination))
+            throw new DirectoryNotFoundException("The installation folder is no longer available.");
+    }
+
+    private static void CheckOwnership(LocalState state, string root, IEnumerable<SourceComponent> components)
+    {
+        if (state.PendingChannel is not null || state.InProgress.Count > 0)
+            throw new InvalidOperationException("Finish the pending published installation first.");
+        if ((state.Replication is not null || state.Packages.Count != 0)
+            && state.TargetRoots.TryGetValue(RootId, out var existing)
+            && !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(existing)), root, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("This config already owns another installation folder.");
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in components)
+        {
+            var path = Target(root, file.Id);
+            reserved.Add(path);
+            reserved.Add(path + ".pending");
+        }
+        foreach (var (package, installed) in state.Packages)
+        {
+            if (package == CoreId) continue;
+            foreach (var entry in installed.Resources)
+                if (reserved.Contains(Path.GetFullPath(entry.Target)) || reserved.Contains(Path.GetFullPath(entry.Target) + ".pending"))
+                    throw new InvalidOperationException($"Another package owns this target ({package}).");
+        }
+    }
+
+    public ReplicationPlan PlanReplication(string config, string destination, IReplicationSource source,
+        SourceInventory inventory, bool cast, bool go)
+    {
+        inventory.Validate();
+        if (!Path.IsPathFullyQualified(destination) || !Directory.Exists(destination))
+            throw new DirectoryNotFoundException("Choose an existing Plugins folder.");
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        var folder = (source as FolderSource)?.Root;
+        if (string.Equals(root, folder, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose different source and destination folders.");
+        string? hubId = folder is null ? inventory.HubId : null;
+        var fingerprint = Fingerprint(config);
+        var state = new StateStore(config).Load();
+        var saved = state.Replication;
+        bool Wanted(string id) => id switch { "cast" => cast, "go" => go, _ => true };
+        var chosen = inventory.Components.Where(c => Wanted(c.Id)).ToList();
+        CheckOwnership(state, root, chosen);
+        var before = new Dictionary<string, string?>();
+        var items = new List<ReplicationItem>();
+        var warnings = new List<string>();
+        string? blocker = null;
+        bool changed = saved is null || saved.HubId != hubId || saved.Folder != folder
+            || saved.Cast != cast || saved.Go != go || saved.Pending;
+        if (saved?.Pending == true)
+            warnings.Add("Replace the unfinished operation with this selection and retire its pending copies?");
+        foreach (var id in SourceComponent.Ids)
+        {
+            var offered = inventory.Components.SingleOrDefault(x => x.Id == id);
+            var selected = Wanted(id) && offered is not null;
+            var file = SourceComponent.FileNameFor(id);
+            string localLabel = "Absent";
+            string action = offered is null ? "Unavailable" : "Keep";
+            if (Wanted(id) && offered is null && saved is not null && (id == "cast" ? saved.Cast : saved.Go))
+                warnings.Add($"{file} is unavailable. Keep its local copy and preference?");
+            try
+            {
+                var path = Target(root, id);
+                var installed = File.Exists(path) ? Read(id, path) : null;
+                localLabel = installed?.ProductVersion ?? "Absent";
+                if (selected)
+                {
+                    before[id] = installed?.Sha256;
+                    var difference = BuildComparison.Compare(installed, offered);
+                    action = difference switch
+                    {
+                        BuildChange.Absent => "Install",
+                        BuildChange.Identical => "Up to date",
+                        BuildChange.Newer => "Update",
+                        BuildChange.Older => "Downgrade",
+                        BuildChange.Conflict => "Conflicting build",
+                        _ => "Replace"
+                    };
+                    if (difference == BuildChange.Conflict)
+                        blocker = $"{file} has conflicting build metadata or bytes. Choose another build.";
+                    if (difference is BuildChange.Older or BuildChange.Different)
+                        warnings.Add($"Replace {file} {localLabel} with {offered!.ProductVersion}?");
+                    if (installed is not null && saved?.Components.Any(c => c.Id == id && c.Sha256 == installed.Sha256) != true)
+                        warnings.Add($"Adopt the existing {file} in {root}?");
+                    if (File.Exists(path + ".pending"))
+                    {
+                        var pending = Read(id, path + ".pending");
+                        if (saved?.Pending != true || !saved.Components.Contains(pending))
+                            blocker = $"An unrecognized pending file exists for {file}. Resolve it first.";
+                    }
+                    if (difference != BuildChange.Identical)
+                    {
+                        changed = true;
+                        if (FileLock.IsLocked(path)) action += " (locked)";
+                    }
+                    if (saved?.Components.Contains(offered!) != true) changed = true;
+                }
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                localLabel = "Unrecognized or in use";
+                if (selected) blocker = $"Cannot safely replace {file}. {ex.Message}";
+            }
+            items.Add(new(id, localLabel, offered?.ProductVersion ?? "Unavailable", action, selected));
+        }
+        if (fingerprint != Fingerprint(config)) throw new IOException("Installation state changed. Review it again.");
+        var intent = new ReplicationState(hubId, folder, inventory.Name, root, cast, go, inventory.SnapshotId, chosen, before, true);
+        return new(config, fingerprint, source, intent, items, changed,
+            warnings.Count == 0 ? null : string.Join(Environment.NewLine, warnings), blocker);
+    }
+
+    private void CheckPublicSwitch(ReplicationState local)
+    {
+        foreach (var file in local.Components.Where(c => c.Id is "hub" or "shell"))
+        {
+            var path = Target(local.Destination, file.Id);
+            if (File.Exists(path + ".pending") || File.Exists(path) && Read(file.Id, path) != file)
+                throw new VerificationException($"Resolve the changed or pending {file.FileName} before switching channels.");
+        }
+    }
+
+    private DistributionResult InspectReplication(string config, LocalState state, ReplicationState intent, bool dryRun)
+    {
+        ValidateIntent(intent);
+        var checks = new List<Inspection>();
+        foreach (var file in intent.Components)
+        {
+            string? error = null;
+            string? installed = null;
+            try
+            {
+                var path = Target(intent.Destination, file.Id);
+                var actual = File.Exists(path) ? Read(file.Id, path) : null;
+                installed = actual?.ProductVersion;
+                if (actual != file) error = actual is null ? "Missing file" : "Installed identity or hash differs";
+                if (File.Exists(path + ".pending"))
+                    error = Read(file.Id, path + ".pending") == file ? "Pending replacement" : "Invalid pending replacement";
+                else if (intent.Pending && actual != file)
+                {
+                    RequireMatch(CachePath(config, file), file);
+                    error = "Verified copy staged for retry";
+                }
+            }
+            catch (Exception ex) { error = ex.Message; }
+            checks.Add(new(file.Id, installed, file.ProductVersion, error is null ? "verified" : "unverified", error));
+        }
+        bool changes = intent.Pending || checks.Any(x => x.Detail is not null);
+        string message = string.Join(Environment.NewLine, checks.Select(c => $"{c.Id}: {c.Detail ?? c.Status}"));
+        if (intent.Pending) message += Environment.NewLine + "Replication is pending.";
+        if (dryRun && changes) message += Environment.NewLine + "Would attempt repair of this exact build.";
+        return new(changes && !dryRun ? 30 : 0, new { dryRun, intent.Pending, components = checks }, message, state.Channel);
+    }
+
+    public Task<DistributionResult> ApplyReplicationAsync(ReplicationPlan plan, IProgress<InstallProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!plan.HasChanges || plan.Blocker is not null)
+            throw new InvalidOperationException(plan.Blocker ?? "No changes to apply.");
+        return ReplicateAsync(plan.Config, plan, progress, ct);
+    }
+
+    public Task<DistributionResult> ResumeReplicationAsync(string config, IProgress<InstallProgress>? progress = null,
+        CancellationToken ct = default) => ReplicateAsync(config, null, progress, ct);
+
+    private static async Task<IReplicationSource> FindRecordedSource(ReplicationState intent, CancellationToken ct)
+    {
+        if (intent.Folder is not null) return new FolderSource(intent.Folder);
+        var hubs = await new HubDiscovery().DiscoverAsync(ct).ConfigureAwait(false);
+        var matching = hubs.Where(h => h.HubId == intent.HubId).ToList();
+        if (matching.Count != 1 || !matching[0].Advertised || matching[0].Conflict)
+            throw new IOException("The original Hub is unavailable or ambiguous. Review a source in MBXDist.");
+        return new PeerSource(matching[0]);
+    }
+
+    private static async Task<SourceInventory> ConfirmSource(IReplicationSource source, ReplicationState intent,
+        bool requireSnapshot, CancellationToken ct)
+    {
+        var current = await source.ReadInventoryAsync(ct).ConfigureAwait(false);
+        current.Validate();
+        if ((intent.HubId is not null && current.HubId != intent.HubId)
+            || (requireSnapshot && current.SnapshotId != intent.SnapshotId)
+            || !intent.Components.All(current.Components.Contains))
+            throw new VerificationException("The source no longer offers the reviewed build. Review it again.");
+        return current;
+    }
+
+    private void RequireMatch(string path, SourceComponent file)
+    {
+        if (!File.Exists(path) || Read(file.Id, path) != file)
+            throw new VerificationException($"{file.FileName} does not match the reviewed build.");
+    }
+
+    private static string CachePath(string config, SourceComponent file)
+        => FeedValidation.UnderRoot(config + ".work", $"replication/{file.Sha256}/{file.FileName}");
+
+    private static void LogReplication(string config, IProgress<InstallProgress>? progress, string level, string message)
+    {
+        progress?.Report(new(level, message));
+        try
+        {
+            var path = FeedValidation.UnderRoot(config + ".work", "operations.jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (File.Exists(path) && new FileInfo(path).Length > 256 * 1024) File.Move(path, path + ".previous", true);
+            File.AppendAllText(path, JsonSerializer.Serialize(new { timestamp = DateTime.UtcNow, level, message }) + Environment.NewLine);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        { System.Diagnostics.Trace.TraceWarning("Cannot write operation log: {0}", e.Message); }
+    }
+
+    private async Task<DistributionResult> ReplicateAsync(string config, ReplicationPlan? plan,
+        IProgress<InstallProgress>? progress, CancellationToken ct)
+    {
+        var store = new StateStore(config);
+        using var configLock = store.AcquireLock();
+        var state = store.Load();
+        if (plan is not null && Fingerprint(config) != plan.Fingerprint)
+            throw new IOException("Installation state changed. Review it again.");
+        var intent = plan?.Intent ?? state.Replication ?? throw new InvalidOperationException("No local operation to resume.");
+        ValidateIntent(intent);
+        CheckOwnership(state, intent.Destination, intent.Components);
+        string PathOf(SourceComponent file) => Target(intent.Destination, file.Id);
+        void Log(string level, string text) => LogReplication(config, progress, level, text);
+        // Superseding an operation also owns any verified .pending files from the old selection.
+        var retired = plan is not null && state.Replication is { Pending: true } old
+            ? old.Components.Except(intent.Components).ToArray() : Array.Empty<SourceComponent>();
+        using var locks = AcquireDestinationLocks(intent.Components.Concat(retired)
+            .SelectMany(f => new[] { PathOf(f), PathOf(f) + ".pending" }));
+        try
+        {
+            Log("Information", $"{(plan is null ? "Recovering" : "Replicating")} {intent.HubId ?? "folder"} {intent.SnapshotId}");
+            var source = plan?.Source;
+            SourceInventory? inventory = null;
+            var observed = new Dictionary<string, SourceComponent?>();
+            var pending = new Dictionary<string, SourceComponent?>();
+            foreach (var file in intent.Components)
+            {
+                ct.ThrowIfCancellationRequested();
+                var path = PathOf(file);
+                var actual = observed[file.Id] = File.Exists(path) ? Read(file.Id, path) : null;
+                var waiting = pending[file.Id] = File.Exists(path + ".pending") ? Read(file.Id, path + ".pending") : null;
+                if (waiting is not null && (state.Replication?.Pending != true || !state.Replication.Components.Contains(waiting)))
+                    throw new VerificationException($"Unexpected pending file for {file.FileName}.");
+                bool unchanged = actual?.Sha256 == intent.Previous[file.Id];
+                if (plan is not null ? !unchanged :
+                    actual is not null && actual != file && (!intent.Pending || !unchanged))
+                    throw new VerificationException($"{file.FileName} changed since review. Review the destination again.");
+                if (actual == file)
+                {
+                    Log("Debug", $"Already verified {file.FileName}.");
+                    continue;
+                }
+
+                var cache = CachePath(config, file);
+                bool cached = false;
+                if (File.Exists(cache))
+                {
+                    try { RequireMatch(cache, file); cached = true; }
+                    catch (Exception ex) when (ex is VerificationException or InvalidDataException)
+                    {
+                        Log("Warning", $"Ignoring an invalid cached copy of {file.FileName}. Rechecking the exact build.");
+                    }
+                }
+                if (!cached)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
+                    var temp = cache + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        if (waiting == file) File.Copy(path + ".pending", temp);
+                        else
+                        {
+                            source ??= await FindRecordedSource(intent, ct).ConfigureAwait(false);
+                            inventory ??= await ConfirmSource(source, intent, plan is not null, ct).ConfigureAwait(false);
+                            Log("Information", $"Receiving {file.FileName} {file.ProductVersion}");
+                            await source.StageAsync(file.Id, inventory.SnapshotId, temp, ct).ConfigureAwait(false);
+                        }
+                        RequireMatch(temp, file);
+                        File.Move(temp, cache, overwrite: true);
+                    }
+                    finally { if (File.Exists(temp)) File.Delete(temp); }
+                }
+                Log("Debug", $"Verified {file.FileName}.");
+            }
+
+            // Reconfirm the complete selection after the last transfer. Offline recovery uses
+            // the recorded identities, including when the Hub has since installed a new version.
+            if (source is not null)
+                await ConfirmSource(source, intent, plan is not null, ct).ConfigureAwait(false);
+            void CheckDestination(SourceComponent file)
+            {
+                var path = PathOf(file);
+                if ((File.Exists(path) ? Read(file.Id, path) : null) != observed[file.Id]
+                    || (File.Exists(path + ".pending") ? Read(file.Id, path + ".pending") : null) != pending[file.Id])
+                    throw new VerificationException($"Destination changed for {file.FileName}. Review again.");
+            }
+            foreach (var file in intent.Components)
+            {
+                CheckDestination(file);
+                if (observed[file.Id] != file) RequireMatch(CachePath(config, file), file);
+            }
+            ct.ThrowIfCancellationRequested();
+            // Keep the old journal valid if interrupted before saving the new one. An old
+            // pending file moves back into that build's private cache, never over an installed file.
+            foreach (var previous in retired)
+            {
+                var path = PathOf(previous) + ".pending";
+                if (!File.Exists(path)) continue;
+                RequireMatch(path, previous);
+                var backup = CachePath(config, previous);
+                FileLock.AtomicReplace(path, backup);
+                RequireMatch(backup, previous);
+                pending[previous.Id] = null;
+                Log("Information", $"Retired the previously pending {previous.FileName}.");
+            }
+            state.TargetRoots[RootId] = intent.Destination;
+            StateStore.EnsureClientId(state);
+            state.Replication = intent with { Pending = true };
+            store.Save(state);
+
+            DistributionResult Pending(string reason)
+            {
+                var message = $"{reason} Close the program using these files, then resume this build.";
+                Log("Warning", message);
+                return new(20, new { pending = true, message }, message, state.Channel);
+            }
+
+            // A known lock anywhere defers the entire selection before either core file changes.
+            foreach (var file in intent.Components)
+                if (observed[file.Id] != file && FileLock.IsLocked(PathOf(file)))
+                    return Pending($"{file.FileName} is in use.");
+            var updater = new Updater();
+            foreach (var file in intent.Components)
+            {
+                ct.ThrowIfCancellationRequested();
+                CheckDestination(file);
+                var path = PathOf(file);
+                if (observed[file.Id] != file)
+                {
+                    // Updater consumes the input. Retain a verified copy for recovery after a partial apply.
+                    var cache = CachePath(config, file);
+                    var staging = cache + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        File.Copy(cache, staging);
+                        RequireMatch(staging, file);
+                        var result = updater.ApplyStaged(staging, path);
+                        if (result.Outcome == ApplyOutcome.StagedPending)
+                        {
+                            RequireMatch(path + ".pending", file);
+                            return Pending($"{file.FileName} is pending.");
+                        }
+                    }
+                    finally { if (File.Exists(staging)) File.Delete(staging); }
+                    Log("Information", $"Installed {file.FileName}.");
+                }
+                else if (pending[file.Id] is not null) File.Delete(path + ".pending");
+            }
+            foreach (var file in intent.Components) RequireMatch(PathOf(file), file);
+            state.Packages[CoreId] = new PackageState
+            {
+                Version = intent.Components.Single(f => f.Id == "hub").Version,
+                InstalledAt = DateTime.UtcNow.ToString("o"),
+                Resources = intent.Components.Where(f => f.Id is "hub" or "shell")
+                    .Select(f => new ResourceState { Filename = f.FileName, Target = PathOf(f), Sha256 = f.Sha256 }).ToList()
+            };
+            state.Replication = intent with { Pending = false };
+            store.Save(state);
+            const string done = "Selected files installed and verified.";
+            Log("Information", done);
+            return new(0, new { pending = false, components = intent.Components }, done, state.Channel);
+        }
+        catch (InvalidDataException ex)
+        {
+            Log("Warning", ex.Message);
+            throw new VerificationException(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            Log("Error", ex.Message);
+            throw;
+        }
+    }
+}

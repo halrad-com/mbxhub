@@ -12,17 +12,27 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // A GUI apphost displays the Desktop Runtime prompt before managed startup.
+        // Keep redirected handles intact for CLI callers and packaging scripts.
+        if (args.Length > 0 && !args[0].Equals("gui", StringComparison.OrdinalIgnoreCase)
+            && GetStdHandle(-11) == IntPtr.Zero && GetStdHandle(-12) == IntPtr.Zero)
+            AttachConsole(uint.MaxValue);
         bool json = args.Any(a => string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase));
         try
         {
             var feed = new EmbeddedFeed(Assembly.GetExecutingAssembly(), AppInfo.CatalogResourceSuffix, AppInfo.ManifestResourcePrefix);
-            var releases = feed.LoadReleaseIndex();
+            // Standalone internal builds deliberately omit the public channel index.
+            ReleaseIndex releases;
+            try { releases = feed.LoadReleaseIndex(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Published channels disabled: {0}", ex.Message);
+                releases = new ReleaseIndex();
+            }
             var signature = new WindowsAuthenticodeCheck(); var policy = new PinnedThumbprintPolicy(AppInfo.PinnedThumbprints);
             var options = CliOptions.Parse(args);
             if (args.Length == 0 || options.Verb is "gui" or "ux")
             {
-                // Keep the console subsystem for CLI piping and exit codes. Hide only an exclusively owned console.
-                HideOwnedConsole();
                 ApplicationConfiguration.Initialize();
                 Application.Run(new InstallerForm(releases, new DistributionService(releases, signature, policy), options));
                 return 0;
@@ -38,13 +48,6 @@ internal static class Program
             return code;
         }
     }
-    private static void HideOwnedConsole()
-    {
-        var processes = new uint[2];
-        if (GetConsoleProcessList(processes, 2) == 1 && processes[0] == (uint)Environment.ProcessId)
-            ShowWindow(GetConsoleWindow(), 0);
-    }
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern uint GetConsoleProcessList(uint[] processes, uint count);
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern IntPtr GetConsoleWindow();
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern IntPtr GetStdHandle(int id);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool AttachConsole(uint processId);
 }

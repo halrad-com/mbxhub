@@ -19,6 +19,8 @@ public sealed class CliRunner
         if (options.Verb == "validate-feed" && _releases is not null)
         {
             _releases.Validate();
+            if (Enum.GetValues<ReleaseChannel>().Any(c => !_releases.Channels.ContainsKey(c)))
+                throw new VerificationException("Promotion requires both Stable and Preview.");
             foreach (var channel in _releases.Channels.Keys)
             {
                 var args = new[] { "validate-feed", "--feed-root", options.FeedRoot!, "--channel", channel.ToString().ToLowerInvariant(), "--config", options.Config };

@@ -1,10 +1,10 @@
 # promote.ps1 - stage a new MBXDist carrying the updated embedded catalog (the promote act).
 #
-# Prerequisite: you have already edited src\MBXDist.App\Embedded\catalog.json (+ manifests.*.json,
+# Prerequisite: you have already edited src\MBXDist.App\Embedded\releases.json (channel entries and manifests,
 # typically from publish.ps1 fragments) to point at the versions you are recommending, and bumped
 # AppInfo.Version.
 #
-# This script publishes MBXDist.App as a self-contained Windows x64 single file, launches only that
+# This script publishes MBXDist.App as a framework-dependent Windows x64 single file, launches only that
 # file from an isolated directory, validates its embedded metadata against the actual feed, stages
 # the unsigned EXE, then atomically updates latest.txt. It never signs, commits, pushes, or publishes.
 #
@@ -63,6 +63,7 @@ try {
 
     $restoreArgs = @(
         'restore', $appProj,
+        '-p:Configuration=Release', '-p:SelfContained=false',
         '-r', 'win-x64',
         '-p:MBXDistPublish=true',
         '--artifacts-path', $artifactsDir,
@@ -77,7 +78,7 @@ try {
         'publish', $appProj,
         '-c', 'Release',
         '-r', 'win-x64',
-        '--self-contained', 'true',
+        '--self-contained', 'false',
         '-p:MBXDistPublish=true',
         '--artifacts-path', $artifactsDir,
         '--no-restore',

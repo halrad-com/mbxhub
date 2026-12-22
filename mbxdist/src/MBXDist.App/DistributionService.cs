@@ -13,7 +13,7 @@ public sealed class VerificationException(string message) : Exception(message);
 public sealed record Inspection(string Id, string? InstalledVersion, string RecommendedVersion, string Status, string? Detail = null);
 
 /// <summary>One command invocation. Embedded metadata and signature policy remain the trust authority.</summary>
-public sealed class DistributionService
+public sealed partial class DistributionService
 {
     private readonly Catalog _catalog;
     private readonly Func<string, Manifest> _manifest;
@@ -42,8 +42,28 @@ public sealed class DistributionService
     public async Task<DistributionResult> RunAsync(CliOptions options, string[] originalArgs, IProgress<InstallProgress>? progress = null, CancellationToken ct = default)
     {
         // One invocation owns its selected catalog; concurrent callers never mutate service fields.
-        if (_releases is null) return await ExecuteAsync(options, originalArgs, progress, ct);
-        var state = options.Verb is "version" or "help" or "validate-feed" ? new LocalState() : new StateStore(options.Config).Load();
+        if (options.Verb is "version" or "help")
+            return await ExecuteAsync(options, originalArgs, progress, ct);
+        var state = options.Verb == "validate-feed" ? new LocalState() : new StateStore(options.Config).Load();
+        if (state.Replication is { } local)
+        {
+            if (options.Verb == "status")
+            {
+                var status = new { state.Packages, state.TargetRoots, state.Replication };
+                return new(0, status, JsonSerializer.Serialize(status, FeedJson.Options), state.Channel);
+            }
+            if (options.Verb is "verify" or "repair")
+            {
+                if (options.Words.Any(id => id != CoreId))
+                    throw new ArgumentException("Verify or repair the recorded replication as a unit.");
+                return options.Verb == "verify" || options.DryRun
+                    ? InspectReplication(options.Config, state, local, options.DryRun)
+                    : await ResumeReplicationAsync(options.Config, progress, ct);
+            }
+            GuardLocalSource(options, local);
+        }
+        if (_releases is null || (_releases.Channels.Count == 0 && options.Verb is "init" or "status"))
+            return await ExecuteAsync(options, originalArgs, progress, ct);
         var channel = options.Verb is "verify" or "repair" ? state.PendingChannel ?? state.Channel : options.Channel ?? state.PendingChannel ?? state.Channel;
         var catalog = _releases.LoadCatalog(channel);
         if (options.Verb is "verify" or "repair")
@@ -56,6 +76,15 @@ public sealed class DistributionService
         var selected = new DistributionService(catalog, ManifestOf, _signature, _policy, _client);
         selected._channel = channel;
         return await selected.ExecuteAsync(options, originalArgs, progress, ct);
+    }
+
+    private static void GuardLocalSource(CliOptions options, ReplicationState local)
+    {
+        if (options.Verb == "list" || options.Verb == "check" && options.Channel is not null) return;
+        if (!local.Pending && options.Verb == "update" && options.Channel is not null && options.SwitchChannel) return;
+        throw new InvalidOperationException(local.Pending
+            ? "A local replication is pending. Use repair or open MBXDist to review it."
+            : $"This installation follows {local.Name}. Open MBXDist to replicate or select a published --channel explicitly and use --switch-channel for updates.");
     }
 
     private static string Fingerprint(string config)
@@ -161,15 +190,21 @@ public sealed class DistributionService
             }
         }
 
+        // The window checks only for a client handoff before applying a reviewed public plan.
+        // Saving client state here would invalidate that plan on the very first installation.
+        if (options.Verb == "check" && originalArgs.FirstOrDefault() == "gui")
+            return Output(0, new { handedOff = false }, "");
+
         using var stateLock = options.DryRun ? null : store.AcquireLock();
         var state = store.Load();
+        if (state.Replication is { } local) GuardLocalSource(options, local);
         if (options.ExpectedState is not null && options.ExpectedState != Fingerprint(options.Config))
             throw new IOException("installation state changed; review the new plan before installing");
         if (options.Channel is null && (state.PendingChannel ?? state.Channel) != _channel)
             throw new InvalidDataException("channel changed while planning; retry the operation");
         if (state.PendingChannel is not null && state.PendingChannel != _channel && options.Verb is "update" or "repair")
             throw new InvalidDataException($"finish the interrupted {state.PendingChannel} operation before switching channels");
-        bool switching = (options.SwitchChannel && state.Channel != _channel) || (state.PendingSwitch && state.PendingChannel == _channel);
+        bool switching = (options.SwitchChannel && (state.Channel != _channel || state.Replication is not null)) || (state.PendingSwitch && state.PendingChannel == _channel);
         if (options.Destination is not null)
         {
             var destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Destination));
@@ -271,11 +306,22 @@ public sealed class DistributionService
                     Reserve(id, target);
                 }
             }
+            if (state.Replication is not null)
+            {
+                if (!graph.Contains(CoreId)) throw new InvalidDataException("Select the core package to switch to a public channel.");
+                if (!order.Contains(CoreId)) order.Add(CoreId);
+                CheckPublicSwitch(state.Replication);
+            }
             if (options.DryRun) return Output(0, new InstallPreview(true, order, _channel), order.Count == 0 ? "No changes." : "Would apply: " + string.Join(", ", order));
             using var destinationLocks = AcquireDestinationLocks(owners.Keys);
             // Another config may have changed files since inspection. Recompute under destination locks.
             order = graph.Where(id => !state.Packages.TryGetValue(id, out var installed) || installed.Version != _manifest(id).Version
                 || state.InProgress.ContainsKey(id) || CheckManifest(_manifest(id), service) is not null).ToList();
+            if (state.Replication is { } previous)
+            {
+                CheckPublicSwitch(previous);
+                state.Replication = null;
+            }
             state.PendingChannel = _channel;
             state.PendingSwitch = switching;
             // Journal the complete intended operation before the first package can change.

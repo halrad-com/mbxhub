@@ -4,6 +4,7 @@ public sealed class LocalState
 {
     public int SchemaVersion { get; set; } = 1;
     public ReleaseChannel Channel { get; set; } = ReleaseChannel.Stable;
+    public ReplicationState? Replication { get; set; }
     public bool PendingSwitch { get; set; }
     public ReleaseChannel? PendingChannel { get; set; }
     public string ClientId { get; set; } = "";
@@ -12,6 +13,11 @@ public sealed class LocalState
     // Intent only: recovery verifies bytes against the embedded manifest again.
     public Dictionary<string, string> InProgress { get; set; } = new();
 }
+
+// Locally reviewed intent. Reconstruct filenames and verify every signature again on recovery.
+public sealed record ReplicationState(string? HubId, string? Folder, string Name, string Destination,
+    bool Cast, bool Go, string SnapshotId, List<SourceComponent> Components,
+    Dictionary<string, string?> Previous, bool Pending);
 
 public sealed class PackageState
 {

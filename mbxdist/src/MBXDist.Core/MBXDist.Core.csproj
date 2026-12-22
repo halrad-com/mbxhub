@@ -1,9 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <RootNamespace>MBXDist.Core</RootNamespace>
   </PropertyGroup>
+  <PropertyGroup>
+    <SsdpCoreProject Condition="'$(SsdpCoreProject)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\fireants\src\SsdpCore\SsdpCore.csproj</SsdpCoreProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(SsdpCoreProject)" Condition="Exists('$(SsdpCoreProject)')" />
+    <PackageReference Include="Halrad.SsdpCore" Version="[0.5.0.2]" Condition="!Exists('$(SsdpCoreProject)')" />
+  </ItemGroup>
 </Project>

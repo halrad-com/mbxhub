@@ -282,7 +282,6 @@ try {
         $result = Invoke-Promote @{
             MbxdistVersion = $appVersion
             FeedRoot = $feedRoot
-            RuntimeFrameworkVersion = "8.0.25"
             OfflineRestoreSource = $offlineSource
         }
 

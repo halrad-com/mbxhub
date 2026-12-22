@@ -4,15 +4,32 @@ Local distribution and update client for the MBXHub family (`halrad.mbxhub.*`).
 
 Status: WIP. This is unreleased code; there is no deployed-client compatibility or migration contract. The embedded core channels currently reference Stable 0.5.5.3 and Preview 0.5.5.4 from the local release artifacts. Their payload paths must be staged and validated before distribution. A real release requires final package artifacts, valid embedded hashes, signing, and explicit publication.
 
-The distribution artifact is a self-contained Windows x64 single-file `mbxdist.exe`. Its embedded catalog and manifests travel inside the file that the operator signs. A normal `dotnet build` output is for development; distribute the **published** EXE.
+MBXDist is a framework-dependent Windows x64 program. Install the **.NET 10 Desktop Runtime (x64)** on receiving PCs. The Windows app host handles a missing runtime at launch. Public publishing bundles the release metadata inside the single EXE for signing. Internal publishing can omit it entirely. Distribute the published output.
 
 ## Use
 
-Run without arguments for the native MBXHub installer window. It shows installed and available Stable/Preview versions, a channel selector, and a folder picker for MusicBee's Plugins folder. Choosing a channel or folder changes only the plan; click the named Install/Update action to apply it. The window remembers the applied channel and destination and checks the shared client-update stream on startup.
+Run without arguments to open the installer. Choose a source and an existing MusicBee Plugins folder. The installer remembers the last applied source and destination for each config. Opening the window, scanning and browsing do not install files or check the public feed.
+
+### Pull from a Hub
+
+1. Deploy a matched, signed plugin and Shell to the first machine with the existing deploy scripts. In MusicBee, open **MBXHub settings → API Access → Access Profile → Remote Control → Share installed builds with MBXDist**. Sharing defaults off and requires LAN discovery and remote REST access.
+2. On a receiving machine, choose **Peer (Local network)**. The receiver can scan before MusicBee is running. **Scan again** refreshes the list. **Sharing only** filters it to sources advertising build distribution.
+3. Inspect the running version, Peer Distribution status and TrueDat column. Select a row to see the full build and TrueDat details. **Advertised** becomes **Available** after the inventory checks out. An installed build on disk may differ from the one running. Use the offered files column to review what will be installed.
+4. Choose the destination, review MBXHub and Shell together, and optionally select MBXCast or MBXGo. Confirm **Replicate**. Each file is checked for size, hash, Windows signature, pinned signer, product, original filename and version. Unavailable optional components stay untouched. Existing installations, older versions and unordered changes require review.
+
+Discovery uses a three-second SSDP search and probes up to 32 responding local IPv4 endpoints. The TrueDat count includes published tracks with scan features. The details distinguish catalog and store data. Current and Behind compare the published generation with the last observation of that Hub's own store. A scan time is shown only for a matching successful scan. A list scan is partial. Older or restricted Hubs can lack that information. Replication never transfers the library or analysis store.
+
+### Pull from a folder
+
+Choose **Internal (Folder)** and **Browse for folder**. Select the directory containing the loose files, locally or by UNC path. No mapped drive, public feed, release catalog or running Hub is required. The same verification and installation rules apply. Only the four recognized binaries can be copied, each at most 256 MiB.
+
+If a file is locked, close its owner and choose **Finish pending files**. Verified staging under `<config>.work` can finish offline. **Verify installed files** checks the recorded selection. CLI `repair` can restore missing files from the cache or the original source if it still offers the exact bytes. Resolve unrecognized or conflicting local files before retrying. A reviewed new selection can supersede a pending local operation.
+
+### Published channels and automation
 
 Use `gui --config <test-state-file> --feed <http-or-https-url> --no-self-update` to open a window with isolated test state and a test feed. CLI commands remain available for automation. No new third-party UI dependency is used.
 
-Available versions come from metadata embedded in this client; they are not a live history of all releases.
+Stable and Preview versions come from the embedded public catalog. A local-source config supports `status`, `verify` and `repair` without that catalog. Use the window for local pulls. Unqualified `check` and `update` refuse to switch a saved local source. To return to public distribution, select a published channel and confirm the change, or run `update halrad.mbxhub.core --channel stable --switch-channel` after pending work is finished.
 
 | Command | Behavior |
 |---|---|
@@ -48,11 +65,11 @@ Package files are checked for size and SHA-256 before installation. Resources ma
 
 An apply operation prepares and verifies all resources of a package before changing its targets. Dependencies precede their dependents; a failed or pending dependency blocks the dependent. Targets may not overlap. Replacement files are staged beside their destination so the final replacement stays on one volume.
 
-Locked targets produce `<target>.pending`. Close the application holding the file and repeat `update`. Pending bytes are verified again and can finish offline. A partial installation records intent before any target changes; retries reconcile already-correct targets and pending files against embedded metadata. A package is recorded as installed only after all resources apply. This is recoverable application, not an all-or-nothing transaction across packages.
+In public channel installs, locked targets produce `<target>.pending`. Close the application holding the file and repeat `update`. Pending bytes are verified again and can finish offline. A partial installation records intent before any target changes; retries reconcile already-correct targets and pending files against embedded metadata. A package is recorded as installed only after all resources apply. This is recoverable application, not an all-or-nothing transaction across packages.
 
 State defaults to `%LOCALAPPDATA%\MBXDist\mbxdist-state.json`. Each config has its own `.lock`, `.bak`, and `.work` paths. Concurrent operations using the same config are refused. Saves use atomic replacement; an unreadable primary can be recovered from its backup. Bounded structured diagnostics stay under `<config>.work\operations.jsonl`. Remote telemetry is not enabled.
 
-A published client checks for a newer signed client before ordinary `check`/`update`/interactive runs. An unreachable feed leaves it using its current embedded recommendation. Use `--no-self-update` when deliberately working offline. Ordinary development builds do not replace themselves.
+A published client checks for a newer signed client before public `check` or `update` operations and when applying a public channel in the window. An unreachable feed leaves it using its current embedded recommendation. Use `--no-self-update` when deliberately working offline. Ordinary development builds do not replace themselves.
 
 Installed versions newer than the recommendation are `ahead` and are **never automatically downgraded**. To deliberately switch from newer Preview to older Stable, select Stable and click the version-specific action in the window, or run `update halrad.mbxhub.core --channel stable --switch-channel`. Ordinary `--yes` is not downgrade permission. Interrupted switches retain their original channel, version, and explicit switch intent for retry. Finish pending work before selecting another channel.
 
@@ -66,7 +83,9 @@ Operations also lock destination paths across configurations for the same Window
 
 ## Development and verification
 
-From this directory:
+Install the .NET 10 SDK and Visual Studio's **.NET desktop development** workload. The solution's `.vsconfig` declares the workload. The Core project uses the sibling `fireants/src/SsdpCore/SsdpCore.csproj` when present. Override `SsdpCoreProject` for a different source location. Without that checkout, supply the first-party `Halrad.SsdpCore` 0.5.0.2 package in a configured offline feed. Receiver machines only need the published client and Desktop Runtime.
+
+From this directory, with build authorization, run the Release checks.
 
 ```powershell
 dotnet build MBXDist.sln -c Release

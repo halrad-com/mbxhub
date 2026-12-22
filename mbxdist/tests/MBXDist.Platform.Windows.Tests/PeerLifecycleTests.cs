@@ -1,0 +1,241 @@
+using System.Security.Cryptography;
+using System.Text;
+using MBXDist.App;
+using MBXDist.Core.Model;
+using MBXDist.Core.Net;
+using MBXDist.Core.State;
+using MBXDist.Core.Verify;
+
+namespace MBXDist.Platform.Windows.Tests;
+
+public sealed class PeerLifecycleTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "mbxdist-pull-" + Guid.NewGuid().ToString("N"));
+    private string Config => Path.Combine(_dir, "state.json");
+    private string Plugins => Path.Combine(_dir, "Plugins");
+    private string Target(string id) => Path.Combine(Plugins, SourceComponent.FileNameFor(id));
+    private readonly Source _source = new();
+
+    public PeerLifecycleTests() => Directory.CreateDirectory(Plugins);
+    public void Dispose() => Directory.Delete(_dir, true);
+
+    private sealed class NoWindowsTrust : ISignatureCheck
+    {
+        public SignatureResult Check(string filePath) => throw new InvalidOperationException("Unexpected Windows trust call.");
+    }
+
+    private static string Digest(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    private static SourceComponent Record(string id, string build)
+    {
+        var bytes = id + ":" + build;
+        return new(id, "0.5.5.5", "0.5.5.5-EV4+src-a.build-" + build, Encoding.UTF8.GetByteCount(bytes), Digest(bytes));
+    }
+
+    private static SourceComponent Inspect(string id, string path)
+    {
+        var parts = File.ReadAllText(path).Split(':');
+        if (parts.Length != 2 || parts[0] != id) throw new InvalidDataException("Wrong role.");
+        return Record(id, parts[1]);
+    }
+
+    private readonly DistributionService _service = new(new ReleaseIndex(), new NoWindowsTrust(),
+        new PinnedThumbprintPolicy([]), _ => throw new InvalidOperationException("No public network calls expected."))
+    { FixtureReader = Inspect };
+
+    private sealed class Source : IReplicationSource
+    {
+        public string Build = "A";
+        public bool Offline;
+        public bool CorruptLast;
+        public bool ChangeAfterDownload;
+        public Action? LastStaged;
+        public SourceInventory Inventory => new("test-hub", "Studio", Digest(Build), [Record("hub", Build), Record("shell", Build)]);
+        public Task<SourceInventory> ReadInventoryAsync(CancellationToken ct)
+            => Offline ? throw new IOException("Offline") : Task.FromResult(Inventory);
+
+        public Task StageAsync(string componentId, string snapshotId, string destination, CancellationToken ct)
+        {
+            Assert.Equal(Inventory.SnapshotId, snapshotId);
+            Assert.False(File.Exists(destination));
+            var role = componentId == "shell" && CorruptLast ? "hub" : componentId;
+            File.WriteAllText(destination, role + ":" + Build);
+            if (componentId == "shell")
+            {
+                LastStaged?.Invoke();
+                if (ChangeAfterDownload) Build = "B";
+            }
+            return Task.CompletedTask;
+        }
+    }
+
+    private ReplicationPlan Review(bool cast = false) =>
+        _service.PlanReplication(Config, Plugins, _source, _source.Inventory, cast, false);
+    private Task<DistributionResult> Run(params string[] words)
+    {
+        string[] args = [.. words, "--config", Config, "--no-self-update"];
+        return _service.RunAsync(CliOptions.Parse(args), args);
+    }
+
+    [Fact]
+    public async Task Gui_handoff_check_does_not_invalidate_first_install()
+    {
+        var index = new ReleaseIndex { Channels = { [ReleaseChannel.Stable] = new Catalog() } };
+        var service = new DistributionService(index, new NoWindowsTrust(), new PinnedThumbprintPolicy([]),
+            _ => throw new InvalidOperationException("No payload network calls expected."));
+        var check = CliOptions.Parse(["check", "--channel", "stable", "--config", Config, "--no-self-update"]);
+        var result = await service.RunAsync(check, ["gui", "--channel", "stable"]);
+        Assert.False(result.HandedOff);
+        Assert.False(File.Exists(Config));
+    }
+
+    [Fact]
+    public async Task Fresh_install_preserves_preferences_and_repairs_from_cache_offline()
+    {
+        var unrelated = Path.Combine(Plugins, "settings.json");
+        File.WriteAllText(unrelated, "local");
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(Review(cast: true))).ExitCode);
+        var saved = new StateStore(Config).Load().Replication!;
+        Assert.True(saved.Cast);
+        Assert.False(saved.Pending);
+        Assert.False(Review(cast: true).HasChanges);
+        Assert.Equal(0, (await Run("verify")).ExitCode);
+        File.Delete(Target("hub"));
+        Assert.Equal(30, (await Run("verify")).ExitCode);
+        _source.Offline = true;
+        Assert.Equal(0, (await Run("repair", "--dry-run")).ExitCode);
+        Assert.False(File.Exists(Target("hub")));
+        Assert.Equal(0, (await Run("repair")).ExitCode);
+        Assert.Equal("hub:A", File.ReadAllText(Target("hub")));
+        Assert.Equal("local", File.ReadAllText(unrelated));
+        Assert.Equal(0, (await Run("status")).ExitCode);
+    }
+
+    [Theory]
+    [InlineData("check")]
+    [InlineData("update")]
+    public async Task Unqualified_public_commands_cannot_replace_local_installation(string verb)
+    {
+        await _service.ApplyReplicationAsync(Review());
+        var state = File.ReadAllBytes(Config);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run(verb));
+        Assert.Equal(state, File.ReadAllBytes(Config));
+    }
+
+    [Fact]
+    public async Task Last_member_failure_and_snapshot_change_never_place_the_first_file()
+    {
+        _source.CorruptLast = true;
+        await Assert.ThrowsAsync<VerificationException>(() => _service.ApplyReplicationAsync(Review()));
+        Assert.Empty(Directory.GetFiles(Plugins));
+        _source.CorruptLast = false;
+        _source.ChangeAfterDownload = true;
+        await Assert.ThrowsAsync<VerificationException>(() => _service.ApplyReplicationAsync(Review()));
+        Assert.Empty(Directory.GetFiles(Plugins));
+        Assert.False(File.Exists(Config));
+    }
+
+    [Fact]
+    public async Task Changed_destination_is_detected_after_staging()
+    {
+        _source.LastStaged = () => File.WriteAllText(Target("hub"), "hub:3");
+        await Assert.ThrowsAsync<VerificationException>(() => _service.ApplyReplicationAsync(Review()));
+        Assert.Equal("hub:3", File.ReadAllText(Target("hub")));
+        Assert.False(File.Exists(Target("shell")));
+    }
+
+    [Fact]
+    public async Task Locked_pair_finishes_only_the_reviewed_build_and_rejects_tampered_pending()
+    {
+        await _service.ApplyReplicationAsync(Review());
+        _source.Build = "B";
+        using (File.Open(Target("shell"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.Equal(20, (await _service.ApplyReplicationAsync(Review())).ExitCode);
+            Assert.Equal("hub:A", File.ReadAllText(Target("hub")));
+            Assert.True(new StateStore(Config).Load().Replication!.Pending);
+        }
+        _source.Build = "C";
+        File.WriteAllText(Target("shell") + ".pending", "shell:C");
+        await Assert.ThrowsAsync<VerificationException>(() => _service.ResumeReplicationAsync(Config));
+        File.Delete(Target("shell") + ".pending");
+        _source.Offline = true;
+        Assert.Equal(0, (await _service.ResumeReplicationAsync(Config)).ExitCode);
+        Assert.Equal("hub:B", File.ReadAllText(Target("hub")));
+        Assert.Equal("shell:B", File.ReadAllText(Target("shell")));
+    }
+
+    [Fact]
+    public async Task Superseding_a_locked_build_retires_only_the_old_verified_pending_copy()
+    {
+        await _service.ApplyReplicationAsync(Review());
+        using (File.Open(Target("shell"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            _source.Build = "B";
+            Assert.Equal(20, (await _service.ApplyReplicationAsync(Review())).ExitCode);
+            File.WriteAllText(Target("hub") + ".pending", "hub:B");
+            _source.Build = "C";
+            var next = Review();
+            Assert.NotNull(next.Warning);
+            Assert.Equal(20, (await _service.ApplyReplicationAsync(next)).ExitCode);
+            Assert.False(File.Exists(Target("hub") + ".pending"));
+        }
+        Assert.Equal(0, (await _service.ResumeReplicationAsync(Config)).ExitCode);
+        Assert.Equal("hub:C", File.ReadAllText(Target("hub")));
+        Assert.Equal("shell:C", File.ReadAllText(Target("shell")));
+    }
+
+    [Fact]
+    public async Task A_bad_cache_is_replaced_only_after_the_source_verifies_again()
+    {
+        await _service.ApplyReplicationAsync(Review());
+        var cache = Path.Combine(Config + ".work", "replication", Digest("hub:A"), "mb_MBXHub.dll");
+        File.WriteAllText(cache, "invalid");
+        File.Delete(Target("hub"));
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(Review())).ExitCode);
+        Assert.Equal("hub:A", File.ReadAllText(Target("hub")));
+        Assert.Equal("hub:A", File.ReadAllText(cache));
+    }
+
+    private sealed class CancelAfterFirst(CancellationTokenSource cancel) : IProgress<InstallProgress>
+    {
+        public void Report(InstallProgress value)
+        {
+            if (value.Message.StartsWith("Installed mb_MBXHub.dll", StringComparison.Ordinal)) cancel.Cancel();
+        }
+    }
+
+    [Fact]
+    public async Task Partial_placement_keeps_the_journal_until_the_pair_verifies()
+    {
+        using var cancel = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _service.ApplyReplicationAsync(Review(), new CancelAfterFirst(cancel), cancel.Token));
+        var state = new StateStore(Config).Load();
+        Assert.True(state.Replication!.Pending);
+        Assert.Empty(state.Packages);
+        Assert.True(File.Exists(Target("hub")));
+        Assert.False(File.Exists(Target("shell")));
+        Assert.Equal(0, (await _service.ResumeReplicationAsync(Config)).ExitCode);
+        Assert.False(new StateStore(Config).Load().Replication!.Pending);
+    }
+
+    [Fact]
+    public async Task Target_lock_blocks_another_config_before_download()
+    {
+        using var held = DistributionService.AcquireDestinationLocks([Target("hub") + ".pending"]);
+        await Assert.ThrowsAsync<IOException>(() => _service.ApplyReplicationAsync(Review()));
+        Assert.Empty(Directory.GetFiles(Plugins));
+        Assert.False(File.Exists(Config));
+    }
+
+    [Fact]
+    public void Unrecognized_files_block_adoption_and_older_offers_need_confirmation()
+    {
+        File.WriteAllText(Target("shell"), "unknown");
+        Assert.NotNull(Review().Blocker);
+        File.WriteAllText(Target("shell"), "shell:C");
+        var plan = Review();
+        Assert.NotNull(plan.Warning);
+        Assert.Contains(plan.Items, item => item.Id == "shell" && item.Action == "Downgrade");
+    }
+}
