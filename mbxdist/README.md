@@ -4,32 +4,61 @@ Local distribution and update client for the MBXHub family (`halrad.mbxhub.*`).
 
 Status: WIP. This is unreleased code; there is no deployed-client compatibility or migration contract. The embedded core channels currently reference Stable 0.5.5.3 and Preview 0.5.5.4 from the local release artifacts. Their payload paths must be staged and validated before distribution. A real release requires final package artifacts, valid embedded hashes, signing, and explicit publication.
 
-MBXDist is a framework-dependent Windows x64 program. Install the **.NET 10 Desktop Runtime (x64)** on receiving PCs. The Windows app host handles a missing runtime at launch. Public publishing bundles the release metadata inside the single EXE for signing. Internal publishing can omit it entirely. Distribute the published output.
+MBXDist runs on Windows x64 and requires the **.NET 10 Desktop Runtime (x64)** on the receiving PC. The Windows app host prompts for the runtime if it is missing.
 
-## Use
+## Get the internal client
 
-Run without arguments to open the installer. Choose a source and an existing MusicBee Plugins folder. The installer remembers the last applied source and destination for each config. Opening the window, scanning and browsing do not install files or check the public feed.
+Install the [build prerequisites](#development-and-verification), then run this command from the MBXDist directory in PowerShell 7.
+
+```powershell
+.\build.ps1
+```
+
+The file to take to the receiving PC is **`bin\publish\mbxdist.exe`**. The script builds the internal client in Release and checks its version. It leaves your Hub installations, shared builds and public feed alone. The EXE is unsigned. The Hub files it installs must still be signed.
+
+## Choose a source
+
+Open `mbxdist.exe` and use **Source**. For a first trial, use the [playbook's disposable Plugins folder](PLAYBOOK.md#try-a-pull-without-changing-musicbee).
+
+| I want to… | Choose | Where the versions come from |
+| --- | --- | --- |
+| Copy a build already installed on another machine | **Peer (Local network)** | Select a sharing Hub to see the files it offers. |
+| Use the output of a build or an existing share | **Internal (Folder)** | Choose the local or UNC folder holding the loose signed binaries. |
+| Follow a published recommendation | **Stable** or **Preview** | A client with an embedded catalog lists the recommended version for each channel. |
+
+The internal EXE offers Peer and Internal. To use Stable or Preview, use a [client built with the public catalog](PLAYBOOK.md#2-prepare-the-carrier). Opening the window and reviewing sources do not install anything. Each config remembers its last applied source and destination.
 
 ### Pull from a Hub
 
-1. Deploy a matched, signed plugin and Shell to the first machine with the existing deploy scripts. In MusicBee, open **MBXHub settings → API Access → Access Profile → Remote Control → Share installed builds with MBXDist**. Sharing defaults off and requires LAN discovery and remote REST access.
-2. On a receiving machine, choose **Peer (Local network)**. The receiver can scan before MusicBee is running. **Scan again** refreshes the list. **Sharing only** filters it to sources advertising build distribution.
-3. Inspect the running version, Peer Distribution status and TrueDat column. Select a row to see the full build and TrueDat details. **Advertised** becomes **Available** after the inventory checks out. An installed build on disk may differ from the one running. Use the offered files column to review what will be installed.
-4. Choose the destination, review MBXHub and Shell together, and optionally select MBXCast or MBXGo. Confirm **Replicate**. Each file is checked for size, hash, Windows signature, pinned signer, product, original filename and version. Unavailable optional components stay untouched. Existing installations, older versions and unordered changes require review.
+1. On the source machine, deploy a matching signed MBXHub plugin and Shell with the existing deployment process. In MusicBee, open **MBXHub settings → API Access → Access Profile → Remote Control** and enable **Share installed builds with MBXDist**. Sharing defaults off. LAN discovery and remote REST access must also be enabled.
+2. On the receiver, select **Peer (Local network)**. MusicBee can be closed. Select **Scan again** to refresh or **Sharing only** to hide Hubs without a build offer.
+3. Select a Hub by name, address and port. **Advertised** becomes **Available** after MBXDist reads a valid inventory. Compare **Running** with the versions offered on disk. After an update they can differ. The offered files are the ones you will receive.
+4. Follow [Review and replicate](#review-and-replicate). To let this receiver serve another PC later, enable sharing separately on this Hub.
 
-Discovery uses a three-second SSDP search and probes up to 32 responding local IPv4 endpoints. The TrueDat count includes published tracks with scan features. The details distinguish catalog and store data. Current and Behind compare the published generation with the last observation of that Hub's own store. A scan time is shown only for a matching successful scan. A list scan is partial. Older or restricted Hubs can lack that information. Replication never transfers the library or analysis store.
+Discovery searches for SSDP advertisements for three seconds and checks up to 32 local IPv4 endpoints. A Hub can show its build and TrueDat information while sharing is off. If the source is offline, restricted or has a duplicate Hub ID, check the address, rescan or use a folder.
+
+#### Read the TrueDat column
+
+Select a Hub for the source, counts and scan time. **Scanned** counts published entries with scan features. The total counts entries in the Hub's published data. Neither number measures the size of the entire MusicBee library.
+
+**Current** means the published generation matches the latest store generation that Hub observed. **Behind** means it has seen a newer one. These labels cannot compare two Hubs or tell you whether every track used the latest analyzer. A list scan is partial. A scan time can be unknown for an adopted store, a catalog without a matching scan record, or a later export. A displayed date alone cannot establish a full-library scan. MBXDist never copies music, analysis results or the TrueDat store.
 
 ### Pull from a folder
 
-Choose **Internal (Folder)** and **Browse for folder**. Select the directory containing the loose files, locally or by UNC path. No mapped drive, public feed, release catalog or running Hub is required. The same verification and installation rules apply. Only the four recognized binaries can be copied, each at most 256 MiB.
+Choose **Internal (Folder)** → **Browse for folder**. Select the directory containing `mb_MBXHub.dll` and `MBXHub.exe` directly, for example `\\build-pc\builds\current\publish`. A local directory works too. You do not need a running Hub, a mapped drive, a release feed or a manifest. The two files must have identical full product version stamps, including build metadata. Select the folder again or use **Review again** after its contents change.
 
-If a file is locked, close its owner and choose **Finish pending files**. Verified staging under `<config>.work` can finish offline. **Verify installed files** checks the recorded selection. CLI `repair` can restore missing files from the cache or the original source if it still offers the exact bytes. Resolve unrecognized or conflicting local files before retrying. A reviewed new selection can supersede a pending local operation.
+### Review and replicate
+
+1. Next to **MusicBee Plugins folder**, click **Browse** and select an existing, writable destination separate from the source. Use a separate config for a second installation.
+2. Compare the installed and offered versions and the proposed action for each file. The plugin and Shell travel together. Select **MBXCast** (`mb_MBXCast.dll`) or **MBXGo** (`mbxgo.exe`) if offered. Missing optional files stay untouched.
+3. Click **Replicate from…** and confirm the source, destination and changes. Pay particular attention to older builds and changed build labels with the same numeric version. MBXDist checks the size (up to 256 MiB per file), hash, Windows signature, pinned signer, product, original filename and version.
+4. Choose **Verify installed files**. If an application holds a file open, close it and choose **Finish pending files**. Verified staging in `<config>.work` can finish offline. CLI `repair` can restore the recorded build from the cache or a source still offering those exact bytes.
 
 ### Published channels and automation
 
-Use `gui --config <test-state-file> --feed <http-or-https-url> --no-self-update` to open a window with isolated test state and a test feed. CLI commands remain available for automation. No new third-party UI dependency is used.
+Use `gui --config <test-state-file> --feed <http-or-https-url> --no-self-update` to open a window with isolated state and a test feed. Local pulls start in the window. With a saved local source, `status`, `verify` and `repair` work without a public catalog. An unqualified `check` or `update` refuses to switch that installation to a public channel.
 
-Stable and Preview versions come from the embedded public catalog. A local-source config supports `status`, `verify` and `repair` without that catalog. Use the window for local pulls. Unqualified `check` and `update` refuse to switch a saved local source. To return to public distribution, select a published channel and confirm the change, or run `update halrad.mbxhub.core --channel stable --switch-channel` after pending work is finished.
+To return to a published channel, finish pending work, open a client with the embedded catalog with the **same config**, select Stable or Preview, and review the switch. For automation, use `update halrad.mbxhub.core --channel stable --switch-channel` with that client and config.
 
 | Command | Behavior |
 |---|---|
@@ -83,15 +112,10 @@ Operations also lock destination paths across configurations for the same Window
 
 ## Development and verification
 
-Install the .NET 10 SDK and Visual Studio's **.NET desktop development** workload. The solution's `.vsconfig` declares the workload. The Core project uses the sibling `fireants/src/SsdpCore/SsdpCore.csproj` when present. Override `SsdpCoreProject` for a different source location. Without that checkout, supply the first-party `Halrad.SsdpCore` 0.5.0.2 package in a configured offline feed. Receiver machines only need the published client and Desktop Runtime.
+Use PowerShell 7 on Windows with the .NET 10 SDK and x64 .NET 10 Desktop Runtime. For Visual Studio, the solution's `.vsconfig` declares the **.NET desktop development** workload. Core uses the sibling `fireants/src/SsdpCore/SsdpCore.csproj` when present. Override `SsdpCoreProject` for another source location. Without that checkout, provide the first-party `Halrad.SsdpCore` 0.5.0.2 package in a configured feed.
 
-From this directory, with build authorization, run the Release checks.
+Run `.\build.ps1 -Test` to test the Release solution before publishing the internal client. A test failure stops publication. To restore from a local directory, add `-OfflineRestoreSource <absolute-package-source>`. The script checks the EXE's `version --json` response against `AppInfo.Version` before replacing `bin\publish\mbxdist.exe`. It does not sign or deploy anything.
 
-```powershell
-dotnet build MBXDist.sln -c Release
-dotnet test MBXDist.sln -c Release
-```
+The solution tests cover the engine, window presentation, command parsing, executable invocation, handoff, and update, verification and repair. Set `MBXDIST_SIGNED_FIXTURE` and `MBXDIST_SIGNED_THUMBPRINT` (SHA-256) to exercise real signature acceptance. Otherwise that test is skipped. Run `.\tools\tests\packaging.tests.ps1` separately for the packaging scripts.
 
-Core tests cover the engine; Windows tests cover command parsing, executable invocation, handoff, and the update/verify/repair lifecycle. Synthetic feed tests isolate signing from installation behavior. The real positive signature test requires `MBXDIST_SIGNED_FIXTURE` and `MBXDIST_SIGNED_THUMBPRINT` (SHA-256); without them it is skipped. Passing synthetic tests is not proof of a signed public release.
-
-See [PLAYBOOK.md](PLAYBOOK.md) for artifact publishing, promotion, signing and release checks. No package is added merely by making it visible in the catalog: the user selects what to install.
+See [PLAYBOOK.md](PLAYBOOK.md) for a disposable trial, recovery checks, channel validation, signing and release staging.

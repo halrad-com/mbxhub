@@ -10,20 +10,76 @@ C934BA3E5CF720F591E93591A04FE727A303D64EF2F60E1D21A24114744C266E
 
 Do not substitute the SHA-1 thumbprint printed by some certificate tools. The configured certificate is the HALRAD LLC hardware-token code-signing certificate. This file records configuration, not a fresh certificate-validity check.
 
-## Internal and Peer trial
+## Build the internal client
 
-Use the .NET 10 SDK with the sibling Fireants checkout, or supply the offline package described in the [README](README.md). For an internal client without public catalogs, publish to a separate output directory once authorized.
+Use PowerShell 7 with the [build prerequisites](README.md#development-and-verification). From the directory containing `MBXDist.sln`, choose one command.
+
+| Goal | Command |
+| --- | --- |
+| Build the internal Windows x64 EXE | `.\build.ps1` |
+| Run the Release solution tests first | `.\build.ps1 -Test` |
+| Test and build from an offline package source | `.\build.ps1 -Test -OfflineRestoreSource 'C:\Packages'` |
+
+Take **`bin\publish\mbxdist.exe`** to the receiver. The script checks the version before replacing that file. The internal client is unsigned and framework-dependent. It requires the x64 .NET 10 Desktop Runtime and offers Peer and Internal without a public catalog or client self-update. It does not deploy the Hub or change a shared build folder. Prepare signed Hub components separately. For Stable and Preview, follow [public package preparation](#1-prepare-a-package) and [promotion](#2-prepare-the-carrier).
+
+## Try a pull without changing MusicBee
+
+Start with a fresh config and an empty destination. The following PowerShell commands create a separate folder for each trial. Keep the session open for the verification steps.
 
 ```powershell
-dotnet publish src/MBXDist.App/MBXDist.App.csproj -c Release -r win-x64 --self-contained false -p:MBXDistPublish=true -p:MBXDistInternal=true -o ./bin/peer-trial
+$client = (Resolve-Path -LiteralPath '.\bin\publish\mbxdist.exe').Path
+$trial = Join-Path $env:TEMP ("mbxdist-" + [guid]::NewGuid().ToString('N'))
+$plugins = Join-Path $trial 'Plugins'
+$config = Join-Path $trial 'state.json'
+[void][System.IO.Directory]::CreateDirectory($plugins)
+$plugins
+& $client gui --config $config --no-self-update
 ```
 
-1. Use a disposable receiving Plugins folder and a separate absolute config path. Check the missing Desktop Runtime prompt on an isolated Windows image, then install the x64 .NET 10 Desktop Runtime. Verify redirected `version --json` output and the exit code.
-2. Deploy the first Hub with the existing scripts. Keep discovery on and build sharing off. In the client, choose Peer and verify that count, source, freshness and any confirmed scan time agree with TrueDat. A catalog can be behind its store. Confirm that scanning a cold Hub does not start a library load.
-3. Enable **Share installed builds with MBXDist** locally in the source's API Access tab. Scan again. Select that Hub and compare the running build with the installed files it offers. Verify that a second port appears separately. Review MBXHub and Shell plus the desired optional components and replicate.
-4. Compare both core SHA-256 hashes and verify the installation. Check that unrelated files are unchanged. Repeat with a new build of the same numeric version and a changed EV label. A mid-transfer source change must stop before placement.
-5. Hold a selected file open during an update. When the client reports pending, take the source offline, release the file and finish from verified staging. Restart the client, check the saved preference and verify again. A stale request after sharing is turned off must fail.
-6. Repeat from **Internal (Folder)** using a selected UNC directory. Check that an absent optional file keeps its preference. For a return to a public channel, use a client with an embedded release index and review any downgrade explicitly.
+Use **Browse** beside **MusicBee Plugins folder** to select the printed destination. Keep the source and destination separate. A config belongs to one installation. To repeat with a different destination, create a new trial. To test switching sources or resuming a transfer, reuse the same config and destination.
+
+### A. Pull loose files from a build folder
+
+1. Select **Internal (Folder)** → **Browse for folder**. Choose the directory that directly contains the signed files, for example `\\build-pc\builds\current\publish`. If you chose a parent directory, open its `publish` subfolder. A local directory works the same way.
+2. Check that `mb_MBXHub.dll` and `MBXHub.exe` have matching numeric and product versions. The optional files are `mb_MBXCast.dll` and `mbxgo.exe`. Other files, including MBXDist itself, are ignored. A pending replacement for a recognized file blocks the source.
+3. Review the versions and actions, select the optional components you want, and confirm **Replicate from folder**. Verify the result below. Use **Review again** with unchanged files and confirm the client proposes no further changes.
+
+**If the core pair is rejected**, compare both files' full `ProductVersion` strings. Matching numeric versions alone are insufficient. The Preview 0.5.5.4 EV4 package, for example, passes validation against its channel hashes but has a `-dirty` suffix on the Shell's source stamp only. Use that package through its channel. For a folder or sharing Hub, use a signed pair with identical full stamps.
+
+### B. Pull from a Hub
+
+1. Deploy a signed matching pair to the source with your usual scripts. Start the Hub with LAN discovery and remote REST access enabled. Leave sharing off for the first scan.
+2. On the receiver, choose **Peer (Local network)** and clear **Sharing only**. The receiver can scan while MusicBee is closed. Check the running version, address, port and permitted TrueDat summary. A Hub without an offer can still display scan information.
+3. On the source, open **MBXHub settings → API Access → Access Profile → Remote Control** in MusicBee and select **Share installed builds with MBXDist**. On the receiver, select **Scan again**, then select the source. Expect **Advertised** to become **Available** after inventory validation. Review duplicate IDs by address and port. If access is required, use an authorized folder source.
+4. Compare the running build with the versions offered on disk. Choose the optional components and confirm **Replicate from…**. Verify the result. Disable sharing on the source and rescan. It should stop offering files and refuse further downloads.
+5. For a three-machine trial, use a second disposable MusicBee installation as the receiver. Run its newly installed Hub and enable sharing there before selecting it as the source on the third machine. Replication does not enable sharing automatically.
+
+For TrueDat, compare the displayed counts to the Hub's published catalog or store entries. **Current** and **Behind** compare generations on that Hub. An adopted store may have counts without a scan time. A partial list scan, a folder scan or a later export can change what the last recorded time means. See [Read the TrueDat column](README.md#read-the-truedat-column). No analysis files are transferred.
+
+### Verify the result and test recovery
+
+Choose **Verify installed files**, close the window, and run the following commands in the same PowerShell session. Piping the Windows executable's output makes PowerShell wait for the exit code.
+
+```powershell
+& $client status --config $config --json | Out-String
+& $client verify --config $config --json | Out-String
+if ($LASTEXITCODE -ne 0) { throw "Verification failed ($LASTEXITCODE)" }
+Get-ChildItem -LiteralPath $plugins -File | Get-FileHash -Algorithm SHA256
+```
+
+Expect every selected component to report `verified`. Compare the hashes with the source. Confirm that unrelated files and unselected components stayed unchanged.
+
+| Trial | Expected result |
+| --- | --- |
+| Offer another build with the same numeric version and a different EV label | Review the full build stamps and replacement before approving. |
+| Change the source during transfer | The client must refuse changed bytes. Review the new inventory before retrying. |
+| Hold a destination file open during an update | After the client reports pending, disconnect the source, release the file and choose **Finish pending files**. Verify again offline. |
+| Remove an optional file from the next offer | The existing copy stays in place. Review the saved preference when the component returns. |
+| Reopen with the same config | Check the saved source, destination and selection. Unqualified CLI `check` and `update` must refuse a silent move to a channel. |
+| Return to a published channel | Finish pending work first. Open the client with the embedded catalog and the same config. Confirm the channel, destination and any downgrade. |
+| Launch on a clean Windows image without the x64 Desktop Runtime | Check the Windows runtime prompt, install the .NET 10 Desktop Runtime, and repeat the launch. |
+
+If a check fails, save the command output and `<config>.work\operations.jsonl` before retrying. Keep the config and work directory together until you finish recovery. The [channel trial](#stablepreview-carrier-and-installer-window) uses a separate client with an embedded catalog.
 
 ## 1. Prepare a package
 

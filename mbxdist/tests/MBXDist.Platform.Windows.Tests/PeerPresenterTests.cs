@@ -139,11 +139,11 @@ public sealed class PeerPresenterTests
     }
 
     [Theory]
-    [InlineData(13, "scanning", "Scanning")]
-    [InlineData(14, "behind", "Behind")]
-    [InlineData(12, "unknown", "Unknown")]
+    [InlineData(13L, "scanning", "Scanning")]
+    [InlineData(14L, "behind", "Behind")]
+    [InlineData(12L, "unknown", "Unknown")]
     [InlineData(null, "unknown", "Unknown")]
-    [InlineData(13, "current", "Current")]
+    [InlineData(13L, "current", "Current")]
     public void Freshness_survives_an_unknown_finish_time(long? latest, string scanState, string expected)
     {
         var scan = Atom.Scan! with { LatestGeneration = latest, ScanState = scanState, ScanFinishedUtc = null };

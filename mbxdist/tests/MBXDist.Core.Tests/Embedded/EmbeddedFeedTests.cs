@@ -29,6 +29,6 @@ public class EmbeddedFeedTests
     [Fact]
     public void LoadManifest_unknown_id_throws()
     {
-        Assert.Throws<FileNotFoundException>(() => Feed().LoadManifest("halrad.mbxhub.nope"));
+        Assert.Throws<InvalidDataException>(() => Feed().LoadManifest("halrad.mbxhub.nope"));
     }
 }
