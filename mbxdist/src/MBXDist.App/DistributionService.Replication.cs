@@ -28,12 +28,15 @@ public sealed partial class DistributionService
 
     private static void ValidateIntent(ReplicationState intent)
     {
-        new SourceInventory(intent.HubId ?? "folder", intent.Name, intent.SnapshotId, intent.Components).Validate();
+        var inventory = new SourceInventory(intent.HubId ?? "folder", intent.Name, intent.SnapshotId, intent.Components);
+        if (intent.Folder is null) inventory.Validate();
+        else inventory.ValidateFolder();
+        intent.Folders.Validate();
         if (!Directory.Exists(intent.Destination))
             throw new DirectoryNotFoundException("The installation folder is no longer available.");
     }
 
-    private static void CheckOwnership(LocalState state, string root, IEnumerable<SourceComponent> components)
+    private static void CheckOwnership(LocalState state, string root, ComponentFolders folders, IEnumerable<SourceComponent> components, string? sourceRoot)
     {
         if (state.PendingChannel is not null || state.InProgress.Count > 0)
             throw new InvalidOperationException("Finish the pending published installation first.");
@@ -42,9 +45,24 @@ public sealed partial class DistributionService
             && !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(existing)), root, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("This config already owns another installation folder.");
         var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var source = sourceRoot is null ? null : new FolderSource(sourceRoot);
+        if (state.Replication is { Pending: true } old && old.Components.Any(file =>
+            !string.Equals(old.FolderFor(file.Id), folders.For(root, file.Id), StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Finish the pending files before changing component destinations.");
         foreach (var file in components)
         {
-            var path = Target(root, file.Id);
+            var folder = folders.For(root, file.Id);
+            var path = Target(folder, file.Id);
+            if (source?.IsSourcePath(file.Id, path) == true)
+                throw new InvalidDataException($"Choose a different destination for {file.FileName}. This is the source file.");
+            if (!Directory.Exists(folder))
+            {
+                // Only a default tools subfolder may be created at installation time.
+                var custom = file.Id == "diffycat" ? folders.DiffyCat : folders.TrueDat;
+                if (SourceComponent.Ids.Contains(file.Id) || custom is not null || File.Exists(folder)
+                    || folders.Library is not null && !Directory.Exists(folders.Library))
+                    throw new DirectoryNotFoundException($"Destination unavailable for {file.FileName}. Check {folder}.");
+            }
             reserved.Add(path);
             reserved.Add(path + ".pending");
         }
@@ -58,9 +76,15 @@ public sealed partial class DistributionService
     }
 
     public ReplicationPlan PlanReplication(string config, string destination, IReplicationSource source,
-        SourceInventory inventory, bool cast, bool go)
+        SourceInventory inventory, bool cast, bool go, ComponentFolders? folders = null, bool trueDat = false, bool diffyCat = false)
     {
-        inventory.Validate();
+        folders ??= new();
+        folders.Validate();
+        if (source is FolderSource) inventory.ValidateFolder();
+        else inventory.Validate();
+        if (trueDat && !inventory.Components.Any(f => f.Id == "truedat") ||
+            diffyCat && !inventory.Components.Any(f => f.Id == "diffycat"))
+            throw new InvalidDataException("The selected tools are missing from the build.");
         if (!Path.IsPathFullyQualified(destination) || !Directory.Exists(destination))
             throw new DirectoryNotFoundException("Choose an existing Plugins folder.");
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
@@ -71,18 +95,32 @@ public sealed partial class DistributionService
         var fingerprint = Fingerprint(config);
         var state = new StateStore(config).Load();
         var saved = state.Replication;
-        bool Wanted(string id) => id switch { "cast" => cast, "go" => go, _ => true };
+        bool Wanted(string id) => id switch
+        {
+            "hub" or "shell" => true,
+            "cast" => cast,
+            "go" => go,
+            "diffycat" => diffyCat,
+            _ => trueDat
+        };
         var chosen = inventory.Components.Where(c => Wanted(c.Id)).ToList();
-        CheckOwnership(state, root, chosen);
+        CheckOwnership(state, root, folders, chosen, folder);
         var before = new Dictionary<string, string?>();
         var items = new List<ReplicationItem>();
         var warnings = new List<string>();
+        var adopting = new List<string>();
         string? blocker = null;
         bool changed = saved is null || saved.HubId != hubId || saved.Folder != folder
-            || saved.Cast != cast || saved.Go != go || saved.Pending;
+            || saved.Cast != cast || saved.Go != go || saved.Pending || saved.TrueDat != trueDat
+            || saved.DiffyCat != diffyCat;
+        if (saved is not null && chosen.Any(f => !string.Equals(saved.FolderFor(f.Id), folders.For(root, f.Id), StringComparison.OrdinalIgnoreCase)))
+        {
+            changed = true;
+            warnings.Add("The destination changed. Existing files in the old folder will be left in place.");
+        }
         if (saved?.Pending == true)
             warnings.Add("Replace the unfinished operation with this selection and retire its pending copies?");
-        foreach (var id in SourceComponent.Ids)
+        foreach (var id in SourceComponent.Ids.Concat(chosen.Select(file => file.Id)).Distinct())
         {
             var offered = inventory.Components.SingleOrDefault(x => x.Id == id);
             var selected = Wanted(id) && offered is not null;
@@ -93,13 +131,15 @@ public sealed partial class DistributionService
                 warnings.Add($"{file} is unavailable. Keep its local copy and preference?");
             try
             {
-                var path = Target(root, id);
+                var path = Target(folders.For(root, id), id);
                 var installed = File.Exists(path) ? Read(id, path) : null;
                 localLabel = installed?.ProductVersion ?? "Absent";
                 if (selected)
                 {
                     before[id] = installed?.Sha256;
                     var difference = BuildComparison.Compare(installed, offered);
+                    if (id == "diffycat" && difference != BuildChange.Identical
+                        && source is FolderSource { DiffyCatNotice: { } notice }) warnings.Add(notice);
                     action = difference switch
                     {
                         BuildChange.Absent => "Install",
@@ -114,7 +154,7 @@ public sealed partial class DistributionService
                     if (difference is BuildChange.Older or BuildChange.Different)
                         warnings.Add($"Replace {file} {localLabel} with {offered!.ProductVersion}?");
                     if (installed is not null && saved?.Components.Any(c => c.Id == id && c.Sha256 == installed.Sha256) != true)
-                        warnings.Add($"Adopt the existing {file} in {root}?");
+                        adopting.Add(file);
                     if (File.Exists(path + ".pending"))
                     {
                         var pending = Read(id, path + ".pending");
@@ -136,8 +176,10 @@ public sealed partial class DistributionService
             }
             items.Add(new(id, localLabel, offered?.ProductVersion ?? "Unavailable", action, selected));
         }
+        if (adopting.Count > 0) warnings.Add($"Adopt the existing files at the locations shown? {string.Join(", ", adopting)}");
         if (fingerprint != Fingerprint(config)) throw new IOException("Installation state changed. Review it again.");
-        var intent = new ReplicationState(hubId, folder, inventory.Name, root, cast, go, inventory.SnapshotId, chosen, before, true);
+        var intent = new ReplicationState(hubId, folder, inventory.Name, root, cast, go, inventory.SnapshotId, chosen, before, true)
+        { Folders = folders, TrueDat = trueDat, DiffyCat = diffyCat };
         return new(config, fingerprint, source, intent, items, changed,
             warnings.Count == 0 ? null : string.Join(Environment.NewLine, warnings), blocker);
     }
@@ -146,7 +188,7 @@ public sealed partial class DistributionService
     {
         foreach (var file in local.Components.Where(c => c.Id is "hub" or "shell"))
         {
-            var path = Target(local.Destination, file.Id);
+            var path = Target(local.FolderFor(file.Id), file.Id);
             if (File.Exists(path + ".pending") || File.Exists(path) && Read(file.Id, path) != file)
                 throw new VerificationException($"Resolve the changed or pending {file.FileName} before switching channels.");
         }
@@ -162,7 +204,7 @@ public sealed partial class DistributionService
             string? installed = null;
             try
             {
-                var path = Target(intent.Destination, file.Id);
+                var path = Target(intent.FolderFor(file.Id), file.Id);
                 var actual = File.Exists(path) ? Read(file.Id, path) : null;
                 installed = actual?.ProductVersion;
                 if (actual != file) error = actual is null ? "Missing file" : "Installed identity or hash differs";
@@ -197,7 +239,8 @@ public sealed partial class DistributionService
 
     private static async Task<IReplicationSource> FindRecordedSource(ReplicationState intent, CancellationToken ct)
     {
-        if (intent.Folder is not null) return new FolderSource(intent.Folder);
+        if (intent.Folder is not null) return new FolderSource(intent.Folder)
+            { IncludeTrueDat = intent.TrueDat, IncludeDiffyCat = intent.DiffyCat };
         var hubs = await new HubDiscovery().DiscoverAsync(ct).ConfigureAwait(false);
         var matching = hubs.Where(h => h.HubId == intent.HubId).ToList();
         if (matching.Count != 1 || !matching[0].Advertised || matching[0].Conflict)
@@ -209,7 +252,8 @@ public sealed partial class DistributionService
         bool requireSnapshot, CancellationToken ct)
     {
         var current = await source.ReadInventoryAsync(ct).ConfigureAwait(false);
-        current.Validate();
+        if (source is FolderSource) current.ValidateFolder();
+        else current.Validate();
         if ((intent.HubId is not null && current.HubId != intent.HubId)
             || (requireSnapshot && current.SnapshotId != intent.SnapshotId)
             || !intent.Components.All(current.Components.Contains))
@@ -250,8 +294,8 @@ public sealed partial class DistributionService
             throw new IOException("Installation state changed. Review it again.");
         var intent = plan?.Intent ?? state.Replication ?? throw new InvalidOperationException("No local operation to resume.");
         ValidateIntent(intent);
-        CheckOwnership(state, intent.Destination, intent.Components);
-        string PathOf(SourceComponent file) => Target(intent.Destination, file.Id);
+        CheckOwnership(state, intent.Destination, intent.Folders, intent.Components, intent.Folder);
+        string PathOf(SourceComponent file) => Target(intent.FolderFor(file.Id), file.Id);
         void Log(string level, string text) => LogReplication(config, progress, level, text);
         // Superseding an operation also owns any verified .pending files from the old selection.
         var retired = plan is not null && state.Replication is { Pending: true } old
@@ -384,7 +428,7 @@ public sealed partial class DistributionService
                         }
                     }
                     finally { if (File.Exists(staging)) File.Delete(staging); }
-                    Log("Information", $"Installed {file.FileName}.");
+                    Log("Information", $"Installed {file.FileName} in {intent.FolderFor(file.Id)}.");
                 }
                 else if (pending[file.Id] is not null) File.Delete(path + ".pending");
             }

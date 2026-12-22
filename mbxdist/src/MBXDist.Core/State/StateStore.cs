@@ -25,18 +25,24 @@ public sealed class StateStore
         if (state.Replication is { } local)
         {
             static bool Hash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+            var roles = local.Folder is null ? SourceComponent.Ids : SourceComponent.FolderIds;
+            if (local.Folders is null) throw new InvalidDataException("Missing component destinations.");
+            local.Folders.Validate();
             if (string.IsNullOrWhiteSpace(local.HubId) == string.IsNullOrWhiteSpace(local.Folder)
                 || local.Folder is not null && !Path.IsPathFullyQualified(local.Folder)
                 || !Path.IsPathFullyQualified(local.Destination ?? "")
                 || !state.TargetRoots.TryGetValue("musicbee-plugins", out var root)
                 || !string.Equals(root, local.Destination, StringComparison.OrdinalIgnoreCase)
                 || !Hash(local.SnapshotId) || local.Previous is null
-                || local.Components is not { Count: >= 2 and <= 4 }
-                || local.Components.Any(c => c is null || !SourceComponent.Ids.Contains(c.Id)
+                || local.Components is not { Count: >= 2 } || local.Components.Count > roles.Count
+                || local.Components.Any(c => c is null || !roles.Contains(c.Id)
                     || c.Size <= 0 || !Hash(c.Sha256) || string.IsNullOrWhiteSpace(c.Version)
                     || string.IsNullOrWhiteSpace(c.ProductVersion)
                     || !local.Previous.TryGetValue(c.Id, out var old) || old is not null && !Hash(old))
                 || local.Components.Select(c => c.Id).Distinct().Count() != local.Components.Count
+                || local.TrueDat != local.Components.Any(c => c.Id == "truedat")
+                || local.DiffyCat != local.Components.Any(c => c.Id == "diffycat")
+                || SourceComponent.HelperIds.Any(id => local.Components.Any(c => c.Id == id) != local.TrueDat)
                 || local.Components.All(c => c.Id != "hub") || local.Components.All(c => c.Id != "shell"))
                 throw new InvalidDataException("Invalid replication record.");
         }

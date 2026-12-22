@@ -9,6 +9,10 @@ namespace MBXDist.App;
 internal sealed record InstallerPreferences(bool Peer, string Folder, string? HubId,
     string Destination, bool Cast, bool Go)
 {
+    public ComponentFolders Folders { get; init; } = new();
+    public bool TrueDat { get; init; }
+    public bool DiffyCat { get; init; }
+
     private sealed record Draft(string State, InstallerPreferences Choices);
 
     internal static string? OwnedDestination(LocalState state) =>
@@ -32,7 +36,8 @@ internal sealed record InstallerPreferences(bool Peer, string Folder, string? Hu
             var draft = JsonSerializer.Deserialize<Draft>(File.ReadAllBytes(path), FeedJson.Options);
             // Applying a build, switching channels or recovering changes the installation record.
             if (draft?.Choices is not { } choices || draft.State != StateKey(state)) return null;
-            if (!ValidPath(choices.Destination) || !ValidPath(choices.Folder)) return null;
+            if (!ValidPath(choices.Destination) || !ValidPath(choices.Folder) || choices.Folders is null) return null;
+            choices.Folders.Validate();
             return choices with { Destination = OwnedDestination(state) ?? choices.Destination };
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)

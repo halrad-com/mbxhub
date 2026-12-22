@@ -98,6 +98,7 @@ public sealed class InstallerPresenter
             || plan.Source is PeerSource { Hub.Conflict: true } || saved.HubId != next.HubId
             || !string.Equals(saved.Folder, next.Folder, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(saved.Destination, next.Destination, StringComparison.OrdinalIgnoreCase)
+            || saved.TrueDat != next.TrueDat || saved.DiffyCat != next.DiffyCat
             || saved.Cast != next.Cast || saved.Go != next.Go || saved.Components.Count != next.Components.Count)
             return false;
 
@@ -105,7 +106,8 @@ public sealed class InstallerPresenter
         foreach (var file in next.Components)
         {
             var installed = saved.Components.SingleOrDefault(c => c.Id == file.Id);
-            if (installed is null || next.Previous.GetValueOrDefault(file.Id) != installed.Sha256) return false;
+            if (installed is null || next.Previous.GetValueOrDefault(file.Id) != installed.Sha256
+                || !string.Equals(saved.FolderFor(file.Id), next.FolderFor(file.Id), StringComparison.OrdinalIgnoreCase)) return false;
             var change = BuildComparison.Compare(installed, file);
             if (change == BuildChange.Newer) newer = true;
             else if (change != BuildChange.Identical) return false;
@@ -126,7 +128,9 @@ public sealed class InstallerPresenter
     {
         try
         {
-            if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path)) return "Choose a destination — the MusicBee Plugins folder to install into.";
+            if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path)) return "Choose the MusicBee folder or its Plugins folder to install into.";
+            if (File.Exists(Path.Combine(path, "MusicBee.exe")))
+                return "Choose a MusicBee installation with an existing Plugins folder.";
             FeedValidation.UnderRoot(path, "mb_MBXHub.dll");
             // Request directory add-file access without creating a probe or installation file.
             using var handle = CreateFile(path, 2, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);

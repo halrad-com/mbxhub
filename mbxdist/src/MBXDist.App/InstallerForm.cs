@@ -14,7 +14,18 @@ public sealed partial class InstallerForm : Form
     private readonly CliOptions _options;
     private readonly InstallerPresenter _presenter = new();
     private readonly ComboBox _sources = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 212, AccessibleName = "Source" };
-    private readonly TextBox _folder = new() { ReadOnly = true, Dock = DockStyle.Fill, AccessibleName = "Destination Plugins folder" };
+    private readonly ComboBox _folder = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, AccessibleName = "Install to MusicBee Plugins" };
+    private readonly ComboBox _library = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 345, AccessibleName = "Library for TrueDat and DiffyCat" };
+    private readonly Label _libraryLabel = Note("Library for tools");
+    private readonly LinkLabel _copies = new() { AutoSize = true, Visible = false, AccessibleName = "Duplicate files and scan warnings" };
+    private MusicBeeDestination _disk = new();
+    private ComponentFolders _folders = new();
+    private string[] _running = [];
+    private bool _rescan = true;
+    private sealed record DestinationChoice(string Path, bool Running)
+    {
+        public override string ToString() => Running ? $"{Path}  (running)" : Path;
+    }
     private readonly Button _browse = new() { Text = "Choose &destination…", AutoSize = true };
     private readonly Button _apply = new() { Text = "Install", AutoSize = true, Enabled = false };
     private readonly Button _review = new() { Text = "&Refresh", AutoSize = true };
@@ -72,15 +83,20 @@ public sealed partial class InstallerForm : Form
         _available.Text = string.Join("    ", Enum.GetValues<ReleaseChannel>().Select(c =>
             $"{c}  {(releases.Channels.TryGetValue(c, out var catalog) ? catalog.Packages.FirstOrDefault(p => p.Id == Package)?.Version ?? "Unavailable" : "Unavailable")}"));
         Row(_available);
-        AddPeerControls();
         var location = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, AutoSize = true };
         location.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         location.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         location.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        location.Controls.Add(new Label { Text = "Destination (MusicBee Plugins)", AutoSize = true, Margin = new Padding(0, 6, 8, 0) });
+        location.Controls.Add(new Label { Text = "Install to (Hub + Shell)", AutoSize = true, Margin = new Padding(0, 6, 8, 0) });
         location.Controls.Add(_folder);
         location.Controls.Add(_browse);
         Row(location);
+        _libraryLabel.Text = "&Library for tools";
+        _libraryLabel.Margin = new Padding(0, 6, 8, 0);
+        Row(Line(_libraryLabel, _library));
+        _copies.LinkColor = Color.DarkRed;
+        Row(_copies);
+        AddPeerControls();
         Row(Line(_apply, _review, _resume, _verify));
         _status.Dock = DockStyle.Top;
         _status.Padding = new Padding(3, 6, 3, 10);
@@ -89,34 +105,35 @@ public sealed partial class InstallerForm : Form
         void WrapLabels()
         {
             var wrap = new Size(Math.Max(260, body.ClientSize.Width - body.Padding.Horizontal - 16), 0);
-            _status.MaximumSize = _installed.MaximumSize = _details.MaximumSize = _sourcePath.MaximumSize = wrap;
+            _copies.MaximumSize = _status.MaximumSize = _installed.MaximumSize = _details.MaximumSize = _sourcePath.MaximumSize = wrap;
         }
         body.ClientSizeChanged += (_, _) => WrapLabels();
         WrapLabels();
 
-        _browse.Click += async (_, _) =>
+        _browse.Click += async (_, _) => await BrowseMusicBeeAsync();
+        _folder.SelectionChangeCommitted += async (_, _) =>
         {
-            using var dialog = new FolderBrowserDialog { Description = "Destination — install to this MusicBee Plugins folder", UseDescriptionForTitle = true, SelectedPath = _presenter.Destination, ShowNewFolderButton = true };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            if (InstallerPreferences.OwnedDestination(_state) is { } owned &&
-                !string.Equals(Path.TrimEndingDirectorySeparator(dialog.SelectedPath),
-                    Path.TrimEndingDirectorySeparator(owned), StringComparison.OrdinalIgnoreCase))
-            {
-                _status.Text = $"This config already manages {owned}. Use a separate config for another installation.";
-                return;
-            }
-            _presenter.SelectFolder(dialog.SelectedPath);
-            _folder.Text = _presenter.Destination;
-            RememberSelection();
-            await ReviewAsync();
+            if (_folder.SelectedItem is DestinationChoice choice) await SelectMusicBeeAsync(choice.Path);
         };
+        _library.SelectionChangeCommitted += async (_, _) =>
+        {
+            if (_library.SelectedItem is not string path) return;
+            _folders = _folders with { Library = path };
+            _rescan = true;
+            await ReviewSelectionAsync();
+        };
+        _copies.LinkClicked += (_, _) => ShowCopies();
         _sources.SelectedIndexChanged += async (_, _) =>
         {
             if (!_loaded) return;
             RememberSelection();
             await ChangeSourceAsync();
         };
-        _review.Click += async (_, _) => await ReviewAsync();
+        _review.Click += async (_, _) =>
+        {
+            _rescan = true;
+            await ReviewAsync();
+        };
         _apply.Click += async (_, _) => await RunOperationAsync(Operation.Apply);
         _resume.Click += async (_, _) => await RunOperationAsync(Operation.Resume);
         _verify.Click += async (_, _) => await RunOperationAsync(Operation.Verify);
@@ -137,7 +154,9 @@ public sealed partial class InstallerForm : Form
                 var draft = options.Channel is null ? InstallerPreferences.Load(_config, _state) : null;
                 _presenter.SelectSourceFolder(draft?.Folder ?? _state.Replication?.Folder);
                 _presenter.SelectFolder(draft?.Destination ?? _state.Replication?.Destination ?? _state.TargetRoots.GetValueOrDefault("musicbee-plugins"));
-                _folder.Text = _presenter.Destination;
+                _folders = draft?.Folders ?? _state.Replication?.Folders ?? new();
+                _trueDat.Checked = draft?.TrueDat ?? _state.Replication?.TrueDat == true;
+                _diffyCat.Checked = draft?.DiffyCat ?? _state.Replication?.DiffyCat == true;
                 _cast.Checked = draft?.Cast ?? _state.Replication?.Cast == true;
                 _go.Checked = draft?.Go ?? _state.Replication?.Go == true;
                 _preferredHubId = draft?.HubId ?? _state.Replication?.HubId;
@@ -146,6 +165,16 @@ public sealed partial class InstallerForm : Form
                 _sources.SelectedItem = draft is null
                     ? InstallerPresenter.InitialSource(releases, _state, options.Channel)
                     : draft.Peer ? InstallerPresenter.Peer : InstallerPresenter.Internal;
+                // Resolve a root remembered during setup. Never move a recorded installation.
+                var initial = _presenter.Destination;
+                if (initial.Length != 0 && InstallerPreferences.OwnedDestination(_state) is null)
+                {
+                    try { _presenter.SelectFolder(await Task.Run(() => MusicBeeDestination.Resolve(initial))); }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                    { System.Diagnostics.Trace.TraceWarning("Cannot resolve the saved destination. {0}", ex.Message); }
+                }
+                await DiscoverDestinationAsync(CancellationToken.None);
+                if (IsDisposed) return;
                 _loaded = _inputs.Enabled = true;
                 await ChangeSourceAsync();
                 if (!IsDisposed && _sources.SelectedItem is null) _sources.DroppedDown = true;
@@ -154,17 +183,152 @@ public sealed partial class InstallerForm : Form
         };
     }
 
+    private static bool SameFolder(string? a, string? b) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(a ?? ""), Path.TrimEndingDirectorySeparator(b ?? ""),
+            StringComparison.OrdinalIgnoreCase);
+
+    private void DisplayDestinations()
+    {
+        var plugins = _presenter.Destination;
+        _folder.Items.Clear();
+        if (plugins.Length > 0 && !_running.Any(path => SameFolder(plugins, path)))
+            _folder.Items.Add(new DestinationChoice(plugins, false));
+        foreach (var path in _running) _folder.Items.Add(new DestinationChoice(path, true));
+        _folder.SelectedItem = _folder.Items.Cast<DestinationChoice>().FirstOrDefault(item => SameFolder(item.Path, plugins));
+        _folder.DropDownWidth = Math.Max(_folder.Width, _folder.Items.Cast<DestinationChoice>()
+            .Select(item => TextRenderer.MeasureText(item.ToString(), Font).Width + 32).DefaultIfEmpty().Max());
+    }
+
+    private async Task BrowseMusicBeeAsync()
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "Install to this MusicBee folder or its Plugins folder",
+            UseDescriptionForTitle = true, SelectedPath = _presenter.Destination, ShowNewFolderButton = true
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK) await SelectMusicBeeAsync(dialog.SelectedPath);
+    }
+
+    private async Task SelectMusicBeeAsync(string selected)
+    {
+        try
+        {
+            var path = MusicBeeDestination.Resolve(selected);
+            if (InstallerPreferences.OwnedDestination(_state) is { } owned && !SameFolder(path, owned))
+            {
+                DisplayDestinations();
+                _status.Text = $"This config already manages {owned}. Use a separate config for another installation.";
+                return;
+            }
+            if (InstallerPresenter.ValidateDestination(path) is { } error)
+            {
+                DisplayDestinations();
+                _status.Text = error;
+                return;
+            }
+            if (!SameFolder(path, _presenter.Destination)) _folders = new();
+            _presenter.SelectFolder(path);
+            DisplayDestinations();
+            _rescan = true;
+            await ReviewSelectionAsync();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        {
+            DisplayDestinations();
+            _status.Text = ex.Message;
+        }
+    }
+
+    private async Task DiscoverDestinationAsync(CancellationToken token)
+    {
+        _status.Text = "Looking for MusicBee installations and installed files…";
+        var running = await Task.Run(MusicBeeDestination.Running, token);
+        if (token.IsCancellationRequested || IsDisposed) return;
+        var plugins = _presenter.Destination;
+        if (plugins.Length == 0 && running.Length == 1) plugins = running[0];
+        var folders = _folders;
+        bool suggested = _presenter.Destination.Length == 0 && plugins.Length != 0;
+        var disk = await Task.Run(() => MusicBeeDestination.Scan(plugins, folders, token), token);
+        if (token.IsCancellationRequested || IsDisposed) return;
+
+        _running = running;
+        _disk = disk;
+        _rescan = false;
+        _presenter.SelectFolder(plugins);
+        DisplayDestinations();
+        if (_state.Replication?.Pending != true)
+        {
+            var hub = disk.Copies("hub").FirstOrDefault(file => SameFolder(file.Folder, plugins));
+            _installed.Text = plugins.Length == 0
+                ? running.Length > 1 ? "Several MusicBee installations are running. Choose one under Install to."
+                    : "Choose the MusicBee folder or its Plugins folder."
+                : !Directory.Exists(plugins) ? $"Destination unavailable   {plugins}"
+                : hub is null ? "No Hub plugin found at the selected destination."
+                : $"Hub at destination   {hub.Version}";
+        }
+
+        if (_folders.Library is null && disk.SuggestedLibrary is { } suggestion)
+            _folders = _folders with { Library = suggestion };
+        _library.Items.Clear();
+        foreach (var path in disk.Libraries) _library.Items.Add(path);
+        if (_folders.Library is { } library)
+        {
+            var match = disk.Libraries.FirstOrDefault(path => SameFolder(path, library));
+            if (match is null) _library.Items.Add(library);
+            _library.SelectedItem = match ?? library;
+        }
+        else _library.SelectedIndex = -1;
+        _library.DropDownWidth = Math.Max(_library.Width, _library.Items.Cast<string>()
+            .Select(path => TextRenderer.MeasureText(path, Font).Width + 32).DefaultIfEmpty().Max());
+        ShowLibraryPicker();
+
+        var warnings = disk.Duplicates.Select(SourceComponent.FileNameFor).ToList();
+        _copies.Visible = warnings.Count > 0 || disk.Incomplete;
+        _copies.Text = (warnings.Count > 0 ? $"Warning — multiple copies of {string.Join(", ", warnings)}. " : "")
+            + (disk.Incomplete ? "Some folders could not be checked. " : "") + "Show locations…";
+        if (_loaded && (folders != _folders || suggested)) RememberSelection();
+    }
+
+    private void ShowLibraryPicker()
+    {
+        _library.Visible = _libraryLabel.Visible = _sources.SelectedItem is InstallerPresenter.Internal && _library.Items.Count > 0;
+        _libraryLabel.Text = _library.Items.Count > 1 && _folders.Library is null
+            ? "Choose a &library for tools" : "&Library for tools";
+    }
+
+    private void ShowCopies()
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (var id in SourceComponent.FolderIds)
+        {
+            var copies = _disk.Copies(id);
+            if (copies.Count == 0) continue;
+            var target = TargetLabel(id);
+            text.AppendLine(SourceComponent.FileNameFor(id) + (copies.Count > 1 ? $"   ({copies.Count} copies)" : ""));
+            text.AppendLine($"  Install to   {target}");
+            foreach (var copy in copies)
+                text.AppendLine($"  {copy.Folder}   {copy.Version}" + (SameFolder(copy.Folder, target) ? "   • destination" : ""));
+            text.AppendLine();
+        }
+        if (_disk.Incomplete) text.AppendLine("The scan skipped inaccessible folders or reached its folder limit.");
+        using var window = new Form { Text = "Files found on disk", StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(780, 420), MinimizeBox = false, ShowInTaskbar = false, Font = Font };
+        window.Controls.Add(new TextBox { Text = text.ToString(), Dock = DockStyle.Fill, ReadOnly = true,
+            Multiline = true, WordWrap = false, ScrollBars = ScrollBars.Both });
+        window.ShowDialog(this);
+    }
+
     private async Task ReadStateAsync()
     {
         var state = await Task.Run(() => new StateStore(_config).Load());
         if (IsDisposed) return;
         _state = state;
-        var recorded = state.Packages.GetValueOrDefault(Package)?.Version;
+        _rescan = true;
         var saved = state.Replication;
         var build = saved?.Components.FirstOrDefault(c => c.Id == "hub")?.ProductVersion;
         _installed.Text = saved?.Pending == true
             ? $"Pending {build} from {saved.Name} in {saved.Destination}. Close any program locking the files, then finish the pending files."
-            : $"Recorded installation   {build ?? recorded ?? "None"}";
+            : state.Packages.TryGetValue(Package, out var package) ? $"Recorded installation   {package.Version}" : "";
         _resume.Visible = saved?.Pending == true;
         _verify.Visible = saved is not null;
     }
@@ -186,9 +350,14 @@ public sealed partial class InstallerForm : Form
         int revision = _presenter.BeginReview();
         _reviewCancellation = new CancellationTokenSource();
         var token = _reviewCancellation.Token;
-        var destination = _presenter.Destination;
         try
         {
+            if (_rescan)
+            {
+                await DiscoverDestinationAsync(token);
+                if (token.IsCancellationRequested || IsDisposed) return;
+            }
+            var destination = _presenter.Destination;
             if (_sources.SelectedItem is not ReleaseChannel channel)
             {
                 await ReviewLocalAsync(revision, destination, token);

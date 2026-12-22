@@ -17,7 +17,48 @@ public sealed class LocalState
 // Locally reviewed intent. Reconstruct filenames and verify every signature again on recovery.
 public sealed record ReplicationState(string? HubId, string? Folder, string Name, string Destination,
     bool Cast, bool Go, string SnapshotId, List<SourceComponent> Components,
-    Dictionary<string, string?> Previous, bool Pending);
+    Dictionary<string, string?> Previous, bool Pending)
+{
+    public ComponentFolders Folders { get; init; } = new();
+    public bool TrueDat { get; init; }
+    public bool DiffyCat { get; init; }
+    public string FolderFor(string id) => Folders.For(Destination, id);
+}
+
+// Store the receiver's choices, never a path supplied by a build or a peer.
+// A null override follows the selected installation or library.
+public sealed record ComponentFolders(string? Cast = null, string? Go = null, string? TrueDat = null,
+    string? DiffyCat = null, string? Library = null)
+{
+    public static string MusicBeeRoot(string plugins)
+    {
+        var path = Path.TrimEndingDirectorySeparator(plugins);
+        return string.Equals(Path.GetFileName(path), "Plugins", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(path) ?? path : path;
+    }
+
+    public string For(string plugins, string id)
+    {
+        string Tools() => Path.Combine(Library ?? Path.Combine(MusicBeeRoot(plugins), "Library"), "truedat");
+        return id switch
+        {
+            "hub" or "shell" => plugins,
+            "cast" => Cast ?? plugins,
+            "go" => Go ?? plugins,
+            "diffycat" => DiffyCat ?? Tools(),
+            "truedat" => TrueDat ?? Tools(),
+            _ when SourceComponent.HelperIds.Contains(id) => TrueDat ?? Tools(),
+            _ => throw new InvalidDataException("Unknown component destination.")
+        };
+    }
+
+    public void Validate()
+    {
+        foreach (var path in new[] { Cast, Go, TrueDat, DiffyCat, Library })
+            if (path is not null && (!Path.IsPathFullyQualified(path) || path.Contains('\0')))
+                throw new InvalidDataException("Each component destination must be an absolute folder.");
+    }
+}
 
 public sealed class PackageState
 {

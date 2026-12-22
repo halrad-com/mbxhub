@@ -49,12 +49,26 @@ Select a Hub for the source, counts and scan time. **Scanned** counts published 
 
 Click **Choose source…**. Select the folder you want to **copy from**, either the build root (for example `\\build-pc\builds\current`) or its `publish` subfolder. MBXDist looks for `mb_MBXHub.dll` and `MBXHub.exe` together. It checks the selected directory first and only looks one level down in `publish` if neither core file or its pending replacement is present. The window shows the resolved source. A local directory works too. You do not need a running Hub, a mapped drive, a release feed or a manifest. The two files must have identical full product version stamps, including build metadata.
 
+Folder builds can also offer **TrueDat + 4 helpers** and **DiffyCat**. MBXDist checks `truedat` beside `publish` for TrueDat, Essentia, FFmpeg, FFprobe, fpcalc and DiffyCat. It can also find `diffycat\diffycat.exe` beside `publish`. If both copies exist, MBXDist warns you and prefers the standalone `diffycat` output. It accepts identical approved copies or the recognized standalone build alongside the older bundled build. Other conflicts stop the review. Peer sources only offer the Hub plugin, Shell, Cast and Go.
+
 ### Review and replicate
 
-1. Click **Choose destination…** and select the existing, writable MusicBee Plugins folder to **install to**. Keep it separate from the source. Use a separate config for a second installation.
-2. Compare the installed and offered versions and the proposed action for each file. The plugin and Shell travel together. Select **MBXCast** (`mb_MBXCast.dll`) or **MBXGo** (`mbxgo.exe`) if offered. Missing optional files stay untouched.
-3. For a first install, click **Review changes…** and confirm the source, destination and changes. Source or component changes, unrecognized local changes and downgrades require review or resolution. Pay particular attention to older builds and changed build labels with the same numeric version. MBXDist checks the size (up to 256 MiB per file), hash, Windows signature, pinned signer, product, original filename and version.
-4. Choose **Verify installed files**. If an application holds a file open, close it and choose **Finish pending files**. Verified staging in `<config>.work` can finish offline. CLI `repair` can restore the recorded build from the cache or a source still offering those exact bytes.
+1. Check **Install to (Hub + Shell)**. MBXDist remembers your destination. With no saved choice it suggests a single running MusicBee installation. Choose from the list if several are running. **Choose destination…** accepts the MusicBee folder or its existing `Plugins` folder. Use a different config for another installation.
+2. Compare **Found on disk** with **Install to**. An existing copy may be in a different folder from the selected destination. Click a duplicate warning to see all matching paths. **Refresh** rescans running installations and files. This scan looks up to three folders deep and also checks custom destinations. Backup copies do not redirect updates.
+3. Select optional components and click an **Install to** path for **Change folder…** or **Use default**. MBXDist remembers each choice. Changing a path leaves the previous copy in place.
+
+| Component | Default destination |
+| --- | --- |
+| MBXHub plugin and Shell | `Plugins` together, so the plugin can launch the Shell |
+| MBXCast and MBXGo | `Plugins`, with a separate override for each |
+| TrueDat and its four helpers | `<library>\truedat` together |
+| DiffyCat | `<library>\truedat`, with its own override |
+
+**Library for tools** lists detected MusicBee libraries. With multiple libraries, MBXDist suggests the only one already containing the tools when there is a single match. Otherwise, choose a library or set custom tool folders. Without a detected library the default is `Library\truedat` under MusicBee. Changing this selection does not change MusicBee's active library or any Hub settings.
+
+For the first installation, click **Review changes…** and confirm the source and paths. Source, folder and component changes require review. Keep the source separate from every destination. MBXDist checks file sizes and hashes, verifies the expected signer and product identity for signed files and accepts only the specific unsigned DiffyCat and helper binaries whose SHA-256 hashes are included in the client. New unsigned builds require updated hashes.
+
+Choose **Verify installed files**. If an application holds a file open, close it and choose **Finish pending files**. Verified staging in `<config>.work` can finish offline. CLI `repair` can restore the recorded build from the cache or a source still offering those exact bytes.
 
 ### Published channels and automation
 

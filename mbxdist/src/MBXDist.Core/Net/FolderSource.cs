@@ -6,17 +6,29 @@ using MBXDist.Core.Model;
 
 namespace MBXDist.Core.Net;
 
-/// <summary>Read exactly the recognized files in the operator-selected local or UNC directory.</summary>
+/// <summary>Read only recognized files in the selected local or UNC build.</summary>
 public sealed class FolderSource : IReplicationSource
 {
     private SourceInventory? _inventory;
+    private readonly string _buildRoot;
     public string Root { get; }
+    public bool IncludeTrueDat { get; set; }
+    public bool IncludeDiffyCat { get; set; }
+    public string? DiffyCatNotice { get; private set; }
+
+    // Availability is just a hint. Do not read optional binaries or require access
+    // to a neighboring folder to review a Hub-only installation.
+    public bool HasTrueDat => File.Exists(Path.Combine(_buildRoot, "truedat", "truedat.exe"));
+    public bool HasDiffyCat => File.Exists(Path.Combine(_buildRoot, "truedat", "diffycat.exe"))
+        || File.Exists(Path.Combine(_buildRoot, "diffycat", "diffycat.exe"));
 
     public FolderSource(string root)
     {
         if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root))
             throw new ArgumentException("Select an absolute local or UNC folder.", nameof(root));
         Root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        _buildRoot = Path.GetFileName(Root).Equals("publish", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(Root) ?? Root : Root;
     }
 
     // Only a new folder selection may resolve to a build's publish subfolder.
@@ -37,6 +49,51 @@ public sealed class FolderSource : IReplicationSource
         throw new InvalidDataException("Choose a source containing mb_MBXHub.dll and MBXHub.exe, directly or in its publish subfolder.");
     }
 
+    private static string CheckedPath(string root, string relative)
+    {
+        var path = FeedValidation.UnderRoot(root, relative);
+        if (Path.Exists(path + ".pending"))
+            throw new InvalidDataException($"The source has a pending replacement for {Path.GetFileName(path)}. Finish that update first.");
+        return path;
+    }
+
+    // Recovery may be offline. Compare both possible DiffyCat locations without probing the share.
+    public bool IsSourcePath(string id, string target)
+    {
+        var name = SourceComponent.FileNameFor(id);
+        var folder = SourceComponent.Ids.Contains(id) ? Root : Path.Combine(_buildRoot, "truedat");
+        return string.Equals(Path.Combine(folder, name), target, StringComparison.OrdinalIgnoreCase)
+            || id == "diffycat" && string.Equals(Path.Combine(_buildRoot, "diffycat", name), target, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public string PathFor(string id)
+    {
+        var name = SourceComponent.FileNameFor(id);
+        if (SourceComponent.Ids.Contains(id)) return CheckedPath(Root, name);
+        var path = CheckedPath(_buildRoot, "truedat/" + name);
+        if (id != "diffycat") return path;
+        var alternate = CheckedPath(_buildRoot, "diffycat/" + name);
+        // The standalone build command publishes to diffycat. Older bundles also ship a copy beside TrueDat.
+        return File.Exists(alternate) ? alternate : path;
+    }
+
+    private async Task CheckDiffyCatCopiesAsync(string path, SourceComponent component, CancellationToken ct)
+    {
+        if (component.Id != "diffycat") return;
+        if (component.Sha256 is not (SourceComponent.DiffyCatSha256 or SourceComponent.BundledDiffyCatSha256))
+            throw new InvalidDataException($"Unrecognized DiffyCat build in {path}.");
+        var bundled = CheckedPath(_buildRoot, "truedat/" + component.FileName);
+        if (path == bundled || !File.Exists(bundled)) return;
+        await using var copy = Open(bundled);
+        if (copy.Length is <= 0 or > SourceComponent.MaxBytes)
+            throw new InvalidDataException($"Invalid size for {bundled}.");
+        var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(copy, ct).ConfigureAwait(false));
+        if (hash != component.Sha256 && (component.Sha256 != SourceComponent.DiffyCatSha256
+            || hash != SourceComponent.BundledDiffyCatSha256))
+            throw new InvalidDataException($"Conflicting DiffyCat builds in {path} and {bundled}. Check the build folder.");
+        DiffyCatNotice = $"Warning — two DiffyCat copies. Using {path}. Also found {bundled}.";
+    }
+
     // Windows path and PE metadata APIs can block on a network share. Keep them off the window thread.
     public Task<SourceInventory> ReadInventoryAsync(CancellationToken ct) =>
         Task.Run(() => ReadAsync(ct), ct);
@@ -44,21 +101,24 @@ public sealed class FolderSource : IReplicationSource
     private async Task<SourceInventory> ReadAsync(CancellationToken ct)
     {
         _inventory = null;
+        DiffyCatNotice = null;
         var components = new List<SourceComponent>();
-        foreach (var id in SourceComponent.Ids)
+        foreach (var id in SourceComponent.FolderIds)
         {
             ct.ThrowIfCancellationRequested();
-            var path = FeedValidation.UnderRoot(Root, SourceComponent.FileNameFor(id));
-            if (File.Exists(path + ".pending"))
-                throw new InvalidDataException("The source folder has a pending replacement. Finish that update first.");
+            if (id == "diffycat" && !IncludeDiffyCat) continue;
+            if ((id == "truedat" || SourceComponent.HelperIds.Contains(id)) && !IncludeTrueDat) continue;
+            var path = PathFor(id);
             if (!File.Exists(path)) continue;
             await using var file = Open(path);
             if (file.Length is <= 0 or > SourceComponent.MaxBytes)
                 throw new InvalidDataException($"Invalid size for {Path.GetFileName(path)}.");
             var info = FileVersionInfo.GetVersionInfo(path);
-            var hash = await SHA256.HashDataAsync(file, ct).ConfigureAwait(false);
-            components.Add(new SourceComponent(id, NumericVersion(info), info.ProductVersion ?? "",
-                file.Length, Convert.ToHexStringLower(hash)));
+            var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(file, ct).ConfigureAwait(false));
+            var component = new SourceComponent(id, NumericVersion(info),
+                SourceComponent.ProductVersionFor(id, info.ProductVersion, hash), file.Length, hash);
+            await CheckDiffyCatCopiesAsync(path, component, ct).ConfigureAwait(false);
+            components.Add(component);
         }
 
         if (!components.Any(c => c.Id == "hub") || !components.Any(c => c.Id == "shell"))
@@ -68,7 +128,7 @@ public sealed class FolderSource : IReplicationSource
         var key = "folder-" + Convert.ToHexStringLower(idHash);
         var snapshot = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { key, components }));
         var result = new SourceInventory(key, Root, Convert.ToHexStringLower(snapshot), components.AsReadOnly());
-        result.Validate();
+        result.ValidateFolder();
         Trace.TraceInformation("Read {0} components from the selected folder.", components.Count);
         return _inventory = result;
     }
@@ -83,12 +143,13 @@ public sealed class FolderSource : IReplicationSource
         Task.Run(async () =>
         {
             var component = SourceInventory.Require(_inventory, componentId, snapshotId);
-            var path = FeedValidation.UnderRoot(Root, component.FileName);
+            var path = PathFor(componentId);
             await using var file = Open(path);
             var info = FileVersionInfo.GetVersionInfo(path);
             if (file.Length != component.Size || NumericVersion(info) != component.Version
-                || info.ProductVersion != component.ProductVersion || File.Exists(path + ".pending"))
+                || SourceComponent.ProductVersionFor(componentId, info.ProductVersion, component.Sha256) != component.ProductVersion)
                 throw new InvalidDataException("The source build has changed. Review the folder again.");
+            await CheckDiffyCatCopiesAsync(path, component, ct).ConfigureAwait(false);
             await SourceTransfer.CopyAsync(file, destination, component, ct).ConfigureAwait(false);
         }, ct);
 }
