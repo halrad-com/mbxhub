@@ -12,13 +12,13 @@ Do not substitute the SHA-1 thumbprint printed by some certificate tools. The co
 
 ## Build the internal client
 
-Use PowerShell 7 with the [build prerequisites](README.md#development-and-verification). From the directory containing `MBXDist.sln`, choose one command.
+Install the [build prerequisites](README.md#development-and-verification). From the directory containing `MBXDist.sln`, use Command Prompt or PowerShell. The command file calls `build.ps1` with Windows PowerShell 5.1 and returns its exit code.
 
 | Goal | Command |
 | --- | --- |
-| Build the internal Windows x64 EXE | `.\build.ps1` |
-| Run the Release solution tests first | `.\build.ps1 -Test` |
-| Test and build from an offline package source | `.\build.ps1 -Test -OfflineRestoreSource 'C:\Packages'` |
+| Build the internal Windows x64 EXE | `.\build-mbxdist.cmd` |
+| Run the Release solution tests first | `.\build-mbxdist.cmd -Test` |
+| Test and build from an offline package source | `.\build-mbxdist.cmd -Test -OfflineRestoreSource "C:\Packages"` |
 
 Take **`bin\publish\mbxdist.exe`** to the receiver. The script checks the version before replacing that file. The internal client is unsigned and framework-dependent. It requires the x64 .NET 10 Desktop Runtime and offers Peer and Internal without a public catalog or client self-update. It does not deploy the Hub or change a shared build folder. Prepare signed Hub components separately. For Stable and Preview, follow [public package preparation](#1-prepare-a-package) and [promotion](#2-prepare-the-carrier).
 

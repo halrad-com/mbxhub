@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 5.1
 <#
 .SYNOPSIS
 Build the internal MBXDist client for Peer and Folder installs.
@@ -20,7 +20,11 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     $restore = @()
     if ($OfflineRestoreSource) {
-        $source = Resolve-MBXDistAbsoluteRoot -Path $OfflineRestoreSource -Label 'Offline restore source'
+        # Windows PowerShell 5.1 lacks Path.IsPathFullyQualified.
+        if ($OfflineRestoreSource -notmatch '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)') {
+            throw 'Offline restore source must be an absolute path.'
+        }
+        $source = [System.IO.Path]::GetFullPath($OfflineRestoreSource)
         if (-not (Test-Path -LiteralPath $source -PathType Container)) {
             throw "Offline restore source does not exist: $source"
         }
@@ -56,7 +60,12 @@ try {
     # Replace only the internal EXE, and only after the candidate launches.
     $target = Join-Path $PSScriptRoot 'bin/publish/mbxdist.exe'
     [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $target))
-    [System.IO.File]::Move($candidate, $target, $true)
+    if ([System.IO.File]::Exists($target)) {
+        [System.IO.File]::Replace($candidate, $target, [System.Management.Automation.Language.NullString]::Value)
+    }
+    else {
+        [System.IO.File]::Move($candidate, $target)
+    }
     Write-Host "MBXDist $expected (internal, requires .NET 10 Desktop Runtime x64)"
     Write-Host $target
 }

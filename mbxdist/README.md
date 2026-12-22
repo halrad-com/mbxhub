@@ -8,10 +8,10 @@ MBXDist runs on Windows x64 and requires the **.NET 10 Desktop Runtime (x64)** o
 
 ## Get the internal client
 
-Install the [build prerequisites](#development-and-verification), then run this command from the MBXDist directory in PowerShell 7.
+Install the [build prerequisites](#development-and-verification), then run this command from the MBXDist directory in Command Prompt or PowerShell.
 
-```powershell
-.\build.ps1
+```bat
+.\build-mbxdist.cmd
 ```
 
 The file to take to the receiving PC is **`bin\publish\mbxdist.exe`**. The script builds the internal client in Release and checks its version. It leaves your Hub installations, shared builds and public feed alone. The EXE is unsigned. The Hub files it installs must still be signed.
@@ -114,9 +114,9 @@ Operations also lock destination paths across configurations for the same Window
 
 ## Development and verification
 
-Use PowerShell 7 on Windows with the .NET 10 SDK and x64 .NET 10 Desktop Runtime. For Visual Studio, the solution's `.vsconfig` declares the **.NET desktop development** workload. Core uses the sibling `fireants/src/SsdpCore/SsdpCore.csproj` when present. Override `SsdpCoreProject` for another source location. Without that checkout, provide the first-party `Halrad.SsdpCore` 0.5.0.2 package in a configured feed.
+Install the .NET 10 SDK and x64 .NET 10 Desktop Runtime on Windows. The command file uses Windows PowerShell 5.1 to run `build.ps1`. The separate release packaging tools use PowerShell 7. For Visual Studio, the solution's `.vsconfig` declares the **.NET desktop development** workload. Core uses the sibling `fireants/src/SsdpCore/SsdpCore.csproj` when present. Override `SsdpCoreProject` for another source location. Without that checkout, provide the first-party `Halrad.SsdpCore` 0.5.0.2 package in a configured feed.
 
-Run `.\build.ps1 -Test` to test the Release solution before publishing the internal client. A test failure stops publication. To restore from a local directory, add `-OfflineRestoreSource <absolute-package-source>`. The script checks the EXE's `version --json` response against `AppInfo.Version` before replacing `bin\publish\mbxdist.exe`. It does not sign or deploy anything.
+Run `.\build-mbxdist.cmd -Test` to test the Release solution before publishing the internal client. A test failure stops publication. To restore from a local directory, add `-OfflineRestoreSource <absolute-package-source>`. The script checks the EXE's `version --json` response against `AppInfo.Version` before replacing `bin\publish\mbxdist.exe`. It does not sign or deploy anything.
 
 The solution tests cover the engine, window presentation, command parsing, executable invocation, handoff, and update, verification and repair. Set `MBXDIST_SIGNED_FIXTURE` and `MBXDIST_SIGNED_THUMBPRINT` (SHA-256) to exercise real signature acceptance. Otherwise that test is skipped. Run `.\tools\tests\packaging.tests.ps1` separately for the packaging scripts.
 
