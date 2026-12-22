@@ -48,6 +48,22 @@ Use **Choose destination…** to select the printed Plugins folder or the trial 
 
 **If the core pair is rejected**, compare both files' full `ProductVersion` strings. Matching numeric versions alone are insufficient. The Preview 0.5.5.4 EV4 package, for example, passes validation against its channel hashes but has a `-dirty` suffix on the Shell's source stamp only. Use that package through its channel. For a folder or sharing Hub, use a signed pair with identical full stamps.
 
+### Try a different receiver layout
+
+Use the disposable trial from above. Close the window and run this from the MBXDist directory. This example puts Go in a subfolder and leaves the Hub pair together.
+
+```powershell
+$layout = Get-Content -Raw -LiteralPath '.\src\MBXDist.Core\Embedded\mbxhub.manifest.json' | ConvertFrom-Json
+$go = $layout.resources | Where-Object role -eq 'go'
+$go.target.path = 'Utilities/mbxgo.exe'
+$layout | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$config.manifest.json" -Encoding utf8
+& $client gui --config $config --no-self-update
+```
+
+Select the trial Plugins folder and **MBXGo**. Check that **Install to** shows `Plugins\Utilities` for Go. If you previously selected a custom Go folder, choose **Use default** on that row. Review and install. Use **Verify installed files**. Rename the trial override and click **Refresh**. The next review should propose the built-in Go destination, while verification still checks the recorded location. The previous copy stays in place.
+
+For a build with a different source layout, set `sourceFolder` to its actual child directory. To move the default TrueDat location under the library, change the directory part of `target.path` for TrueDat and all four helpers together. Leave `size`, `sha256` and `version` out of the template. MBXDist fills those fields from the selected build and verifies the files independently.
+
 ### B. Pull from a Hub
 
 1. Deploy a signed matching pair to the source with your usual scripts. Start the Hub with LAN discovery and remote REST access enabled. Leave sharing off for the first scan.

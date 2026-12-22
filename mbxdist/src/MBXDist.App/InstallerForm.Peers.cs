@@ -72,7 +72,7 @@ public sealed partial class InstallerForm
         _scanAgain.Click += async (_, _) => await ScanAsync();
         _browseSource.Click += async (_, _) =>
         {
-            using var picker = new FolderBrowserDialog { Description = "Source — copy from this build folder or its publish subfolder",
+            using var picker = new FolderBrowserDialog { Description = $"Source — copy from this build folder or its {(_folders.Layout ?? InstallManifest.Default).SourceFolder} subfolder",
                 UseDescriptionForTitle = true, SelectedPath = _presenter.SourceFolder, ShowNewFolderButton = false };
             if (picker.ShowDialog(this) != DialogResult.OK) return;
             _presenter.SelectSourceFolder(picker.SelectedPath);
@@ -360,6 +360,18 @@ public sealed partial class InstallerForm
 
     private async Task ReviewLocalAsync(int revision, string destination, CancellationToken token)
     {
+        // Receiver preferences win over the template. Never reload defaults into pending work.
+        if (_state.Replication?.Pending != true)
+        {
+            var layout = await Task.Run(() => InstallManifest.Load(_config), token);
+            if (token.IsCancellationRequested) return;
+            if (!layout.SameLayout(_folders.Layout ?? InstallManifest.Default))
+            {
+                _folders = _folders with { Layout = layout };
+                await DiscoverDestinationAsync(token);
+                if (token.IsCancellationRequested) return;
+            }
+        }
         ResetOffer();
         if (_sources.SelectedItem is null) { _status.Text = "Choose Peer or Internal to see the available builds."; return; }
         IReplicationSource source;
@@ -385,9 +397,10 @@ public sealed partial class InstallerForm
                 return;
             }
             _status.Text = "Checking the source folder…";
+            var sourceLayout = _folders.Layout;
             var (resolved, hasTrueDat, hasDiffyCat) = await Task.Run(() =>
             {
-                var build = FolderSource.FromSelection(folder);
+                var build = FolderSource.FromSelection(folder, sourceLayout);
                 return (build, build.HasTrueDat, build.HasDiffyCat);
             }, token);
             if (token.IsCancellationRequested) return;

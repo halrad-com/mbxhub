@@ -49,7 +49,10 @@ public sealed class PeerLifecycleTests : IDisposable
         public bool CorruptLast;
         public bool ChangeAfterDownload;
         public Action? LastStaged;
-        public SourceInventory Inventory => new("test-hub", "Studio", Digest(Build), [Record("hub", Build), Record("shell", Build)]);
+        public bool OfferCast;
+        public SourceInventory Inventory => new("test-hub", "Studio", Digest(Build), OfferCast
+            ? [Record("hub", Build), Record("shell", Build), Record("cast", Build)]
+            : [Record("hub", Build), Record("shell", Build)]);
         public Task<SourceInventory> ReadInventoryAsync(CancellationToken ct)
             => Offline ? throw new IOException("Offline") : Task.FromResult(Inventory);
 
@@ -74,6 +77,40 @@ public sealed class PeerLifecycleTests : IDisposable
     {
         string[] args = [.. words, "--config", Config, "--no-self-update"];
         return _service.RunAsync(CliOptions.Parse(args), args);
+    }
+
+    [Fact]
+    public async Task Manifest_layout_is_local_and_offline_repair_keeps_the_reviewed_path()
+    {
+        using var stream = typeof(InstallManifest).Assembly.GetManifestResourceStream("MBXDist.Core.mbxhub.manifest.json");
+        var template = System.Text.Json.JsonSerializer.Deserialize<Manifest>(stream!, FeedJson.Options)!;
+        var path = Config + ".manifest.json";
+        void Save() => File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(template, FeedJson.Options));
+        var cast = template.Resources.Single(r => r.Role == "cast");
+        cast.Target.Path = "Custom/mb_MBXCast.dll";
+        template.SourceFolder = "Build";
+        Save();
+        var layout = InstallManifest.Load(Config);
+        var build = Directory.CreateDirectory(Path.Combine(_dir, "Build")).FullName;
+        File.WriteAllText(Path.Combine(build, "mb_MBXHub.dll"), "hub:A");
+        Assert.Equal(build, FolderSource.FromSelection(_dir, layout).Root);
+
+        _source.OfferCast = true;
+        var folders = new ComponentFolders { Layout = layout };
+        var plan = _service.PlanReplication(Config, Plugins, _source, _source.Inventory, true, false, folders);
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(plan)).ExitCode);
+        var target = Path.Combine(Plugins, "Custom", "mb_MBXCast.dll");
+        Assert.Equal("cast:A", File.ReadAllText(target));
+        Assert.False(File.Exists(Target("cast")));
+
+        cast.Authenticode = false;
+        Save();
+        Assert.Throws<InvalidDataException>(() => InstallManifest.Load(Config));
+        File.Delete(target);
+        _source.Offline = true;
+        Assert.Equal(0, (await Run("repair")).ExitCode);
+        Assert.Equal("cast:A", File.ReadAllText(target));
+        Assert.Equal(0, (await Run("verify")).ExitCode);
     }
 
     [Fact]

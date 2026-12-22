@@ -118,9 +118,19 @@ internal sealed class MusicBeeDestination
         // Include explicitly selected locations even when they are outside the installation.
         foreach (var id in SourceComponent.FolderIds) Inspect(folders.For(plugins, id), -1);
         result.Libraries.Sort(Paths);
-        var withTools = result.Libraries.Where(library =>
-            result.Copies("truedat").Concat(result.Copies("diffycat")).Any(copy =>
-                Paths.Equals(copy.Folder, Path.Combine(library, "truedat")))).ToList();
+        var layout = folders.Layout ?? InstallManifest.Default;
+        var tools = layout.Roles.Where(id => !layout.PeerRoles.Contains(id) && !layout.Helpers.Contains(id)).ToArray();
+        var withTools = new List<string>();
+        foreach (var library in result.Libraries)
+        {
+            foreach (var id in tools)
+            {
+                var directory = layout.DefaultFolder(plugins, library, id);
+                Inspect(directory, -1);
+                if (result.Copies(id).Any(copy => Paths.Equals(copy.Folder, directory)) && !withTools.Contains(library))
+                    withTools.Add(library);
+            }
+        }
         result.SuggestedLibrary = result.Libraries.Count == 1 ? result.Libraries[0]
             : withTools.Count == 1 ? withTools[0] : null;
         Trace.TraceInformation("Scanned {0} folders. Found {1} libraries and {2} duplicate filenames.",

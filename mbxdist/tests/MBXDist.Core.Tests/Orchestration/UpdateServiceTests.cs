@@ -148,6 +148,27 @@ public class UpdateServiceTests : IDisposable
     }
 
     [Fact]
+    public void Manifest_plan_rejects_duplicate_targets_across_different_roots()
+    {
+        var manifest = Manifest(HashOf("COREBYTES"));
+        manifest.Resources.Add(new ResourceEntry
+        {
+            Filename = "another.dll", Url = "core/0.5.4.6/another.dll",
+            Sha256 = manifest.Resources[0].Sha256, Size = 9,
+            Target = new TargetRef { Root = "alternate", Path = "install/mb.dll" }
+        });
+        var roots = new Dictionary<string, string>
+        {
+            ["plugins"] = Path.Combine(_dir, "install"),
+            ["alternate"] = _dir
+        };
+
+        var error = Assert.Throws<InvalidDataException>(() => new ManifestPlan(manifest, roots));
+
+        Assert.Contains("duplicate resolved target", error.Message);
+    }
+
+    [Fact]
     public async Task Unmapped_target_root_is_reported()
     {
         const string content = "COREBYTES";

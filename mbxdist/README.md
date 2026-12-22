@@ -47,7 +47,7 @@ Select a Hub for the source, counts and scan time. **Scanned** counts published 
 
 ### Pull from a folder
 
-Click **Choose source…**. Select the folder you want to **copy from**, either the build root (for example `\\build-pc\builds\current`) or its `publish` subfolder. MBXDist looks for `mb_MBXHub.dll` and `MBXHub.exe` together. It checks the selected directory first and only looks one level down in `publish` if neither core file or its pending replacement is present. The window shows the resolved source. A local directory works too. You do not need a running Hub, a mapped drive, a release feed or a manifest. The two files must have identical full product version stamps, including build metadata.
+Click **Choose source…**. Select the folder you want to **copy from**, either the build root (for example `\\build-pc\builds\current`) or its `publish` subfolder. MBXDist looks for `mb_MBXHub.dll` and `MBXHub.exe` together. It checks the selected directory first and only looks one level down in `publish` if neither core file or its pending replacement is present. The window shows the resolved source. A local directory works too. You do not need a running Hub, a mapped drive, a release feed or a manifest in the build folder. The two files must have identical full product version stamps, including build metadata.
 
 Folder builds can also offer **TrueDat + 4 helpers** and **DiffyCat**. MBXDist checks `truedat` beside `publish` for TrueDat, Essentia, FFmpeg, FFprobe, fpcalc and DiffyCat. It can also find `diffycat\diffycat.exe` beside `publish`. If both copies exist, MBXDist warns you and prefers the standalone `diffycat` output. It accepts identical approved copies or the recognized standalone build alongside the older bundled build. Other conflicts stop the review. Peer sources only offer the Hub plugin, Shell, Cast and Go.
 
@@ -69,6 +69,21 @@ Folder builds can also offer **TrueDat + 4 helpers** and **DiffyCat**. MBXDist c
 For the first installation, click **Review changes…** and confirm the source and paths. Source, folder and component changes require review. Keep the source separate from every destination. MBXDist checks file sizes and hashes, verifies the expected signer and product identity for signed files and accepts only the specific unsigned DiffyCat and helper binaries whose SHA-256 hashes are included in the client. New unsigned builds require updated hashes.
 
 Choose **Verify installed files**. If an application holds a file open, close it and choose **Finish pending files**. Verified staging in `<config>.work` can finish offline. CLI `repair` can restore the recorded build from the cache or a source still offering those exact bytes.
+
+### Configure the receiver’s manifest
+
+Most installations need no extra files. Use the window for one-off folder choices. To reuse a different build layout, copy [mbxhub.manifest.json](src/MBXDist.Core/Embedded/mbxhub.manifest.json) to `<config>.manifest.json` on the receiver. The default location is `%LOCALAPPDATA%\MBXDist\mbxdist-state.json.manifest.json`. For `--config C:\Trial\state.json`, use `C:\Trial\state.json.manifest.json`. Click **Refresh** to review the result.
+
+| Field | What you can change |
+| --- | --- |
+| `sourceFolder` | The child folder containing the Hub build, normally `publish`. Selecting that child directly also works. |
+| `resources[].url` | Relative file location under the resolved Hub folder for Cast and Go, or under the build root for tools. The two Hub files stay together. |
+| `resources[].fallbackUrl` | Optional second location for DiffyCat, relative to the build root. |
+| `resources[].target.path` | Default relative path below the selected Plugins folder or MusicBee library. Keep the filename and place all members of each group together. Explicit folder choices in the window take priority. |
+
+Keep the complete list of roles and the original filenames, groups, root names and verification settings. Relative paths cannot leave their root. A local override cannot authorize another executable, relax signature checks or add peer roles. See [the trial example](PLAYBOOK.md#try-a-different-receiver-layout).
+
+Stable and Preview use exact version manifests from the embedded release catalog. Internal and Peer take the available versions, sizes and hashes from the chosen source and fill in the receiver’s manifest. All four use the same target checks and verified placement code. The internal client remains independent of the public catalog. The receiver records the reviewed layout for verification, pending files and offline repair. Editing the override only affects a fresh review.
 
 ### Published channels and automation
 

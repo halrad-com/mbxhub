@@ -12,41 +12,52 @@ public sealed class FolderSource : IReplicationSource
     private SourceInventory? _inventory;
     private readonly string _buildRoot;
     public string Root { get; }
+    public InstallManifest Layout { get; }
     public bool IncludeTrueDat { get; set; }
     public bool IncludeDiffyCat { get; set; }
     public string? DiffyCatNotice { get; private set; }
 
     // Availability is just a hint. Do not read optional binaries or require access
     // to a neighboring folder to review a Hub-only installation.
-    public bool HasTrueDat => File.Exists(Path.Combine(_buildRoot, "truedat", "truedat.exe"));
-    public bool HasDiffyCat => File.Exists(Path.Combine(_buildRoot, "truedat", "diffycat.exe"))
-        || File.Exists(Path.Combine(_buildRoot, "diffycat", "diffycat.exe"));
+    public bool HasTrueDat => Available("truedat");
+    public bool HasDiffyCat => Available("diffycat");
 
-    public FolderSource(string root)
+    private string Base(string id) => Layout.IsPlugin(id) ? Root : _buildRoot;
+
+    private bool Available(string id)
     {
+        var file = Layout.Resource(id);
+        return File.Exists(Path.Combine(Base(id), file.Url))
+            || file.FallbackUrl is { } other && File.Exists(Path.Combine(Base(id), other));
+    }
+
+    public FolderSource(string root, InstallManifest? layout = null)
+    {
+        Layout = layout ?? InstallManifest.Default;
         if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root))
             throw new ArgumentException("Select an absolute local or UNC folder.", nameof(root));
         Root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        _buildRoot = Path.GetFileName(Root).Equals("publish", StringComparison.OrdinalIgnoreCase)
+        _buildRoot = Path.GetFileName(Root).Equals(Layout.SourceFolder, StringComparison.OrdinalIgnoreCase)
             ? Path.GetDirectoryName(Root) ?? Root : Root;
     }
 
     // Only a new folder selection may resolve to a build's publish subfolder.
     // Recovery always uses the exact directory recorded with the installed files.
-    public static FolderSource FromSelection(string path)
+    public static FolderSource FromSelection(string path, InstallManifest? layout = null)
     {
-        var selected = new FolderSource(path);
+        var selected = new FolderSource(path, layout);
         if (!Directory.Exists(selected.Root))
             throw new DirectoryNotFoundException("Source folder unavailable. Reconnect the share or choose another source.");
 
-        static bool HasCoreFile(string root) =>
-            new[] { "mb_MBXHub.dll", "MBXHub.exe" }.Any(name =>
+        bool HasCoreFile(string root) =>
+            selected.Layout.PeerRoles.Where(id => selected.Layout.Group(id) == "hub")
+                .Select(SourceComponent.FileNameFor).Any(name =>
                 File.Exists(Path.Combine(root, name)) || File.Exists(Path.Combine(root, name + ".pending")));
 
         if (HasCoreFile(selected.Root)) return selected;
-        var publish = FeedValidation.UnderRoot(selected.Root, "publish");
-        if (HasCoreFile(publish)) return new FolderSource(publish);
-        throw new InvalidDataException("Choose a source containing mb_MBXHub.dll and MBXHub.exe, directly or in its publish subfolder.");
+        var publish = FeedValidation.UnderRoot(selected.Root, selected.Layout.SourceFolder);
+        if (HasCoreFile(publish)) return new FolderSource(publish, selected.Layout);
+        throw new InvalidDataException($"Choose a source containing mb_MBXHub.dll and MBXHub.exe, directly or in its {selected.Layout.SourceFolder} subfolder.");
     }
 
     private static string CheckedPath(string root, string relative)
@@ -60,21 +71,18 @@ public sealed class FolderSource : IReplicationSource
     // Recovery may be offline. Compare both possible DiffyCat locations without probing the share.
     public bool IsSourcePath(string id, string target)
     {
-        var name = SourceComponent.FileNameFor(id);
-        var folder = SourceComponent.Ids.Contains(id) ? Root : Path.Combine(_buildRoot, "truedat");
-        return string.Equals(Path.Combine(folder, name), target, StringComparison.OrdinalIgnoreCase)
-            || id == "diffycat" && string.Equals(Path.Combine(_buildRoot, "diffycat", name), target, StringComparison.OrdinalIgnoreCase);
+        var file = Layout.Resource(id);
+        bool Matches(string relative) => string.Equals(Path.GetFullPath(Path.Combine(Base(id), relative)), target, StringComparison.OrdinalIgnoreCase);
+        return Matches(file.Url) || file.FallbackUrl is { } other && Matches(other);
     }
 
     public string PathFor(string id)
     {
-        var name = SourceComponent.FileNameFor(id);
-        if (SourceComponent.Ids.Contains(id)) return CheckedPath(Root, name);
-        var path = CheckedPath(_buildRoot, "truedat/" + name);
-        if (id != "diffycat") return path;
-        var alternate = CheckedPath(_buildRoot, "diffycat/" + name);
-        // The standalone build command publishes to diffycat. Older bundles also ship a copy beside TrueDat.
-        return File.Exists(alternate) ? alternate : path;
+        var file = Layout.Resource(id);
+        var primary = CheckedPath(Base(id), file.Url);
+        if (file.FallbackUrl is not { } other) return primary;
+        var fallback = CheckedPath(Base(id), other);
+        return File.Exists(primary) ? primary : fallback;
     }
 
     private async Task CheckDiffyCatCopiesAsync(string path, SourceComponent component, CancellationToken ct)
@@ -82,7 +90,8 @@ public sealed class FolderSource : IReplicationSource
         if (component.Id != "diffycat") return;
         if (component.Sha256 is not (SourceComponent.DiffyCatSha256 or SourceComponent.BundledDiffyCatSha256))
             throw new InvalidDataException($"Unrecognized DiffyCat build in {path}.");
-        var bundled = CheckedPath(_buildRoot, "truedat/" + component.FileName);
+        if (Layout.Resource(component.Id).FallbackUrl is not { } other) return;
+        var bundled = CheckedPath(Base(component.Id), other);
         if (path == bundled || !File.Exists(bundled)) return;
         await using var copy = Open(bundled);
         if (copy.Length is <= 0 or > SourceComponent.MaxBytes)
@@ -103,11 +112,11 @@ public sealed class FolderSource : IReplicationSource
         _inventory = null;
         DiffyCatNotice = null;
         var components = new List<SourceComponent>();
-        foreach (var id in SourceComponent.FolderIds)
+        foreach (var id in Layout.Roles)
         {
             ct.ThrowIfCancellationRequested();
-            if (id == "diffycat" && !IncludeDiffyCat) continue;
-            if ((id == "truedat" || SourceComponent.HelperIds.Contains(id)) && !IncludeTrueDat) continue;
+            var group = Layout.Group(id);
+            if (group == "diffycat" && !IncludeDiffyCat || group == "truedat" && !IncludeTrueDat) continue;
             var path = PathFor(id);
             if (!File.Exists(path)) continue;
             await using var file = Open(path);

@@ -5,6 +5,8 @@ public sealed class Manifest
     public string Id { get; set; } = "";
     public string Version { get; set; } = "";
     public string DisplayName { get; set; } = "";
+    // Optional discovery hint on a receiver's loose-file manifest.
+    public string? SourceFolder { get; set; }
     public List<Dependency> Dependencies { get; set; } = new();
     public List<ResourceEntry> Resources { get; set; } = new();
 }
@@ -17,6 +19,10 @@ public sealed class Dependency
 
 public sealed class ResourceEntry
 {
+    // Only local manifest templates define these. Network offers supply bytes, never roles or paths.
+    public string? Role { get; set; }
+    public string? Group { get; set; }
+    public string? FallbackUrl { get; set; }
     public string Filename { get; set; } = "";
     public string Url { get; set; } = "";
     public string Sha256 { get; set; } = "";

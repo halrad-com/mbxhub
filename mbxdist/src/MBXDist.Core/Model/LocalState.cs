@@ -30,6 +30,10 @@ public sealed record ReplicationState(string? HubId, string? Folder, string Name
 public sealed record ComponentFolders(string? Cast = null, string? Go = null, string? TrueDat = null,
     string? DiffyCat = null, string? Library = null)
 {
+    // Save the reviewed layout with the receiver's overrides. A pending operation must never be
+    // redirected by a subsequent edit to the receiver manifest.
+    public InstallManifest? Layout { get; init; }
+
     public static string MusicBeeRoot(string plugins)
     {
         var path = Path.TrimEndingDirectorySeparator(plugins);
@@ -39,17 +43,16 @@ public sealed record ComponentFolders(string? Cast = null, string? Go = null, st
 
     public string For(string plugins, string id)
     {
-        string Tools() => Path.Combine(Library ?? Path.Combine(MusicBeeRoot(plugins), "Library"), "truedat");
-        return id switch
+        var layout = Layout ?? InstallManifest.Default;
+        string? custom = layout.Group(id) switch
         {
-            "hub" or "shell" => plugins,
-            "cast" => Cast ?? plugins,
-            "go" => Go ?? plugins,
-            "diffycat" => DiffyCat ?? Tools(),
-            "truedat" => TrueDat ?? Tools(),
-            _ when SourceComponent.HelperIds.Contains(id) => TrueDat ?? Tools(),
-            _ => throw new InvalidDataException("Unknown component destination.")
+            "cast" => Cast,
+            "go" => Go,
+            "truedat" => TrueDat,
+            "diffycat" => DiffyCat,
+            _ => null
         };
+        return custom ?? layout.DefaultFolder(plugins, Library, id);
     }
 
     public void Validate()

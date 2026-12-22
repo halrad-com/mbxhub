@@ -1,0 +1,128 @@
+{
+  "id": "halrad.mbxhub.core",
+  "displayName": "MBXHub",
+  "sourceFolder": "publish",
+  "resources": [
+    {
+      "role": "hub",
+      "group": "hub",
+      "filename": "mb_MBXHub.dll",
+      "url": "mb_MBXHub.dll",
+      "authenticode": true,
+      "locked": true,
+      "target": {
+        "root": "musicbee-plugins",
+        "path": "mb_MBXHub.dll"
+      }
+    },
+    {
+      "role": "shell",
+      "group": "hub",
+      "filename": "MBXHub.exe",
+      "url": "MBXHub.exe",
+      "authenticode": true,
+      "locked": true,
+      "target": {
+        "root": "musicbee-plugins",
+        "path": "MBXHub.exe"
+      }
+    },
+    {
+      "role": "cast",
+      "group": "cast",
+      "filename": "mb_MBXCast.dll",
+      "url": "mb_MBXCast.dll",
+      "authenticode": true,
+      "locked": true,
+      "target": {
+        "root": "musicbee-plugins",
+        "path": "mb_MBXCast.dll"
+      }
+    },
+    {
+      "role": "go",
+      "group": "go",
+      "filename": "mbxgo.exe",
+      "url": "mbxgo.exe",
+      "authenticode": true,
+      "locked": true,
+      "target": {
+        "root": "musicbee-plugins",
+        "path": "mbxgo.exe"
+      }
+    },
+    {
+      "role": "truedat",
+      "group": "truedat",
+      "filename": "truedat.exe",
+      "url": "truedat/truedat.exe",
+      "authenticode": true,
+      "locked": false,
+      "target": {
+        "root": "musicbee-library",
+        "path": "truedat/truedat.exe"
+      }
+    },
+    {
+      "role": "diffycat",
+      "group": "diffycat",
+      "filename": "diffycat.exe",
+      "url": "diffycat/diffycat.exe",
+      "fallbackUrl": "truedat/diffycat.exe",
+      "authenticode": false,
+      "locked": false,
+      "target": {
+        "root": "musicbee-library",
+        "path": "truedat/diffycat.exe"
+      }
+    },
+    {
+      "role": "essentia",
+      "group": "truedat",
+      "filename": "essentia_streaming_extractor_music.exe",
+      "url": "truedat/essentia_streaming_extractor_music.exe",
+      "authenticode": false,
+      "locked": false,
+      "target": {
+        "root": "musicbee-library",
+        "path": "truedat/essentia_streaming_extractor_music.exe"
+      }
+    },
+    {
+      "role": "ffmpeg",
+      "group": "truedat",
+      "filename": "ffmpeg.exe",
+      "url": "truedat/ffmpeg.exe",
+      "authenticode": false,
+      "locked": false,
+      "target": {
+        "root": "musicbee-library",
+        "path": "truedat/ffmpeg.exe"
+      }
+    },
+    {
+      "role": "ffprobe",
+      "group": "truedat",
+      "filename": "ffprobe.exe",
+      "url": "truedat/ffprobe.exe",
+      "authenticode": false,
+      "locked": false,
+      "target": {
+        "root": "musicbee-library",
+        "path": "truedat/ffprobe.exe"
+      }
+    },
+    {
+      "role": "fpcalc",
+      "group": "truedat",
+      "filename": "fpcalc.exe",
+      "url": "truedat/fpcalc.exe",
+      "authenticode": false,
+      "locked": false,
+      "target": {
+        "root": "musicbee-library",
+        "path": "truedat/fpcalc.exe"
+      }
+    }
+  ]
+}

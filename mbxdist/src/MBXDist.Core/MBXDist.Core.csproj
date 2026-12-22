@@ -10,6 +10,7 @@
     <SsdpCoreProject Condition="'$(SsdpCoreProject)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\fireants\src\SsdpCore\SsdpCore.csproj</SsdpCoreProject>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Embedded/mbxhub.manifest.json" LogicalName="MBXDist.Core.mbxhub.manifest.json" />
     <ProjectReference Include="$(SsdpCoreProject)" Condition="Exists('$(SsdpCoreProject)')" />
     <PackageReference Include="Halrad.SsdpCore" Version="[0.5.0.2]" Condition="!Exists('$(SsdpCoreProject)')" />
   </ItemGroup>
