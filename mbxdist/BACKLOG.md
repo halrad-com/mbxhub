@@ -14,12 +14,40 @@ To make them useful:
 
 ## Show what is new
 
-After an update, show a **What's new** link that opens the changelog page of the Hub that was just updated.
+After an update, each updated row gets a **What's new** link. MBXDist opens text that already exists and never writes or stores release notes.
 
-- The page is `/changelog` on the running Hub, so it always matches the installed version and works offline.
-- The Hub records its port for each installation in `%LOCALAPPDATA%\MBXHub\instances.json`. Match the entry to the selected Plugins folder, because one PC can run several Hubs.
-- Show the link only when that Hub answers. After an update that means MusicBee has started again.
-- TrueDat, DiffyCat and MBXDist are not covered by that page. They need another place for their changes.
+| Row | Opens | Needed first |
+| --- | --- | --- |
+| MBXHub, including Shell and Cast | `/changelog` on the running Hub, in the browser | Nothing. The page exists. |
+| MBXGo | `CHANGELOG-mbxgo.md` from the build folder, in the file window | Nothing. The file is in the build. |
+| TrueDat | `CHANGELOG.md` from its build folder, in the file window | Publishing copies the file beside `truedat.exe`. |
+| DiffyCat | Nothing, so no link | A changelog, if it gets one. |
+| MBXDist | Its own changelog, from a link in the header | A changelog to write and build in. |
+
+The TrueDat helpers get no link.
+
+### How it works
+
+1. The update finishes and MusicBee starts again.
+2. MBXDist finds the updated Hub's port in `%LOCALAPPDATA%\MBXHub\instances.json`, using the entry for the selected Plugins folder. One PC can run several Hubs.
+3. It asks that address for `/system/version` until the Hub answers with the version just installed. It stops after two minutes.
+4. The link appears on the **MBXHub** row. The page lists the newest version first, so it opens in the right place.
+
+The links stay available later, not only right after an update. They are hidden while an update is running.
+
+### When there is no link
+
+- MusicBee is closed, or the Hub does not answer.
+- The Hub reports a different version from the installed file. It still runs the old build until MusicBee restarts.
+- The destination is on another PC. Its Hub is not at a local address, and its port is recorded on that PC.
+- The row has no changelog.
+
+A missing link is never an error and never affects the update.
+
+### Later
+
+- Give each version on the Hub's page its own address, so the link can jump to the first version the user has not seen.
+- Let the manifest name each row's changelog, so a new row needs no change in MBXDist.
 
 ## Give each row a type and a source
 
