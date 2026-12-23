@@ -5,8 +5,8 @@ The internal spec owns intended behavior and rationale. `MBXHUB-SDK/charms-sdk.m
 Use PowerShell 7, whose built-in `ConvertFrom-Markdown` avoids a new dependency:
 
 ```powershell
-./build-charms-sdk.ps1 -InternalRepo C:/Users/scott/source/repos/MBX/restfulbee
-./build-charms-sdk.ps1 -InternalRepo C:/Users/scott/source/repos/MBX/restfulbee -Check
+./build-charms-sdk.ps1 -InternalRepo <internal-repo>
+./build-charms-sdk.ps1 -InternalRepo <internal-repo> -Check
 ```
 
 **The website copy is no longer this script's output.** Since 2026-09-19 `https://mbxhub.com/downloads/docs/charms-sdk.html` is rendered from `MBXHUB-SDK/charms-sdk.md` by the site's own renderer in the internal repo (`deploy/render-md.mjs`, plain Node, no PowerShell 7), so it carries the site's masthead and cannot drift from this file: run `node deploy/render-md.mjs` there after editing the Markdown. `MBXHUB-SDK/charms-sdk.html` here remains this script's standalone output for reading on GitHub.
