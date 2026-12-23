@@ -14,70 +14,52 @@ To make them useful:
 
 ## Show what is new
 
-Use the release notes that already lead the [download page](https://mbxhub.com/download.html). Three levels, from short to complete:
+Each group, such as **MBXHub** or **TrueDat**, tells its news at three levels. The [download page](https://mbxhub.com/download.html) uses the same three.
 
-1. **A headline for each group.** MBXHub, TrueDat and DiffyCat each lead with the name of the build on offer and its notes, the same as the top of the download page. It shows before and after the update.
-2. **The full page.** A **What's new** link in the headline opens the changes in the current version.
-3. **The files.** Changelogs, READMEs and the rest stay under **Other files**, where they can be read today.
-
-### The headline
-
-The top of the download page has a block for each release. The headline is the same block:
-
-| On the download page | In MBXDist |
-| --- | --- |
-| Release name, build and date | Large type on the group row, always visible |
-| One line about the release, such as "Newest features, less tested." | Under the name, always visible |
-| The list of changes, under short headings | Opens and closes under the headline |
-| Links to the full changelog | **What's new** |
-
-- Write the notes once for each release. The download page and MBXDist both read that one copy, so they cannot differ.
-- The notes belong to the version. They stay with it when it moves from Preview to Current to Previous.
-- The notes are plain text with headings and list items, not a web page, so both places can show them in their own style.
-- The headline belongs to the group row, such as **MBXHub**, and stays visible when the group is closed. The files stay as plain rows under it.
-- MBXGo notes are part of the MBXHub notes, under their own heading, as on the page.
-- TrueDat and DiffyCat are published separately and need notes of their own. The page only has a description of TrueDat today.
-- The manifest carries the notes with the group. Decide how a build folder without a manifest carries them, for example in a small text file beside each group's program.
-- A group without notes keeps its normal row. MBXDist does not make them up from a changelog.
-
-### The full page
-
-| Part | Opens | Needed first |
+| Level | What it holds | Where it shows |
 | --- | --- | --- |
-| MBXHub, including Shell and Cast | `/changelog` on the running Hub, in the browser | Nothing. The page exists. |
-| MBXGo | `CHANGELOG-mbxgo.md` from the build folder, in the file window | Nothing. The file is in the build. |
+| **Headline** | Release name, build, date and one line about it | On the group row, always visible |
+| **Summary** | The few changes that matter most, under short headings | Opens under the headline |
+| **Detail** | The full changelog | Opens from a link in the summary |
+
+### Rules
+
+- Each level is shorter than the next and says nothing the next one does not. The summary picks from the changelog, and the headline names the release.
+- Write the headline and summary once for each version. The download page and MBXDist show the same copy, so they cannot differ.
+- They belong to the version and stay with it as it moves from Preview to Current to Previous.
+- Keep the summary short. When a new build adds changes, revise the summary for the whole version instead of adding a list for each build. The changelog keeps the history of each build.
+- They are plain text with headings and list items, so each place can use its own style.
+- MBXGo and Cast are part of the MBXHub group and have no headline of their own.
+- A group without a headline keeps its normal row. MBXDist does not make one up from a changelog.
+
+### Where each group's detail comes from
+
+| Group | Detail | Needed first |
+| --- | --- | --- |
+| MBXHub | `/changelog` on the running Hub, in the browser. MBXGo adds `CHANGELOG-mbxgo.md` from the build folder. | Nothing. Both exist. |
 | TrueDat | `CHANGELOG.md` from its build folder, in the file window | Publishing copies the file beside `truedat.exe`. |
-| MBXDist | Its own changelog, in the file window | A changelog to write and build in. |
+| DiffyCat | None | A changelog, if it gets one. |
+| MBXDist | Its own changelog, from a link in the header | A changelog to write and build in. |
 
-DiffyCat and the TrueDat helpers have no changelog, so they get no link.
+MBXHub has a headline and summary on the download page today. TrueDat and DiffyCat need theirs written.
 
-The Hub's page describes the version that is running, so its link appears after the update. The files can be opened before it.
+### The Hub's changelog link
 
-### The files
-
-The file window shows Markdown as plain text. Show headings, lists, tables and links as formatted text, with a switch back to plain. Do this without a new dependency or a browser control.
-
-### How the Hub link appears
+The page describes the version that is running, so the link appears after the update.
 
 1. The update finishes and MusicBee starts again.
 2. MBXDist finds the updated Hub's port in `%LOCALAPPDATA%\MBXHub\instances.json`, using the entry for the selected Plugins folder. One PC can run several Hubs.
 3. It asks that address for `/system/version` until the Hub answers with the version just installed. It stops after two minutes.
-4. The link appears. The page lists the newest version first, so it opens in the right place.
 
-The link stays available later, not only right after an update. It is hidden while an update is running.
+There is no link while MusicBee is closed, while the Hub still runs the old version or when the destination is on another PC. A missing link is never an error and never affects the update.
 
-### When there is no Hub link
+### The file window
 
-- MusicBee is closed, or the Hub does not answer.
-- The Hub reports a different version from the installed file. It still runs the old build until MusicBee restarts.
-- The destination is on another PC. Its Hub is not at a local address, and its port is recorded on that PC.
+Changelogs, READMEs and the rest can already be read under **Other files**, as plain text. Show the headings, lists, tables and links in Markdown files as formatted text, with a switch back to plain. Do this without a new dependency or a browser control.
 
-A missing link is never an error and never affects the update.
+### To decide
 
-### Later
-
-- Give each version on the Hub's page its own address, so the link can jump to the first version the user has not seen.
-- Let the manifest name each row's changelog, so a new row needs no change in MBXDist.
+- How the headline and summary reach MBXDist. The manifest can carry them. A build folder without a manifest needs another way, such as a small text file beside each group's program.
 
 ## Give each row a type and a source
 
