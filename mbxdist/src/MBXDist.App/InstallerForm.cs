@@ -226,15 +226,6 @@ public sealed partial class InstallerForm : Form
                 }
                 await DiscoverDestinationAsync(CancellationToken.None);
                 if (IsDisposed) return;
-                // On first use, offer updates for components already at their intended destinations.
-                if (draft is null && _state.Replication is null && _presenter.Destination.Length > 0)
-                {
-                    bool Installed(string id) => _disk.Copies(id).Any(copy => SameFolder(copy.Folder, TargetLabel(id)));
-                    _cast.Checked = Installed("cast");
-                    _go.Checked = Installed("go");
-                    _trueDat.Checked = Installed("truedat") || _disk.SuggestedTrueDat is not null;
-                    _diffyCat.Checked = Installed("diffycat");
-                }
                 _loaded = _inputs.Enabled = _actions.Enabled = true;
                 await ChangeSourceAsync();
                 if (!IsDisposed && _sources.SelectedItem is null) _sources.DroppedDown = true;
@@ -509,7 +500,7 @@ public sealed partial class InstallerForm : Form
         var destination = published?.Request.Destination ?? intent?.Destination;
         if (destination is null) return pending;
         if (published is null && (intent is null || !intent.Components.Any(file =>
-            file.Id is ("hub" or "shell" or "cast") && intent.Previous.GetValueOrDefault(file.Id) != file.Sha256
+            file.Id is ("hub" or "shell" or "cast" or "go") && intent.Previous.GetValueOrDefault(file.Id) != file.Sha256
             && SameFolder(intent.FolderFor(file.Id), destination)))) return pending;
 
         // A published apply journals a new state fingerprint. Replan the same channel and version.

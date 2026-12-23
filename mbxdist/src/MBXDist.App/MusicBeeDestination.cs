@@ -8,7 +8,7 @@ namespace MBXDist.App;
 internal sealed class MusicBeeDestination
 {
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
-    internal sealed record Copy(string Folder, string Version);
+    internal sealed record Copy(string Folder, string Version, DateTime Modified);
     private readonly Dictionary<string, List<Copy>> _copies = new();
     public List<string> Libraries { get; } = new();
     public string? SuggestedLibrary { get; private set; }
@@ -97,7 +97,7 @@ internal sealed class MusicBeeDestination
                     }
                     if (string.IsNullOrWhiteSpace(version)) version = "Version unavailable";
                     if (!result._copies.TryGetValue(id, out var list)) result._copies[id] = list = new();
-                    list.Add(new(directory, version));
+                    list.Add(new(directory, version, File.GetLastWriteTime(path)));
                 }
                 if (library && depth == 1) result.Libraries.Add(directory);
                 if (depth < 0 || depth >= 3 || Path.GetPathRoot(directory) == directory) return;

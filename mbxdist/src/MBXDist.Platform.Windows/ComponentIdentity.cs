@@ -14,16 +14,19 @@ public sealed class ComponentIdentity(ISignatureCheck signature, PinnedThumbprin
             or ("go", "MBXGO", "mbxgo.dll") or ("truedat", "truedat", "truedat.exe")
             or ("diffycat", "diffycat", "diffycat.dll");
 
-    // These internal tool builds are unsigned. A replacement needs a reviewed
-    // digest in the receiver. Never trust a digest supplied by the source here.
-    private static string? ApprovedDigest(string id) => id switch
+    // Unsigned files need a reviewed digest here. A DiffyCat build signed by HALRAD needs none.
+    // Never trust a digest supplied by the source.
+    private static string[] ApprovedDigests(string id) => id switch
     {
-        "diffycat" => SourceComponent.DiffyCatSha256,
-        "essentia" => "35B833C8958E4CFE6DCC1C71ED42ED5DCBDFE90E5B04826FF69A4CBDAA71B10D",
-        "ffmpeg" => "3AB4A9C404504EBFF6662D6A48661DB952F88EE7FB7D5949A711CAD7A763B2CF",
-        "ffprobe" => "FF181A5B52664AAE7A9F673C3A718440706B33511E8A3E38064FF4F21F1A7BED",
-        "fpcalc" => "1FFF0E00387AE96EB461F9913511E3ADFD4F634CF80C67C761FC88F69027251E",
-        _ => null
+        "diffycat" => [
+            "A8D570B8D6B90F541FB0308031B8C37741B4568D4E3E14E7E04F0E89C80F92E5",
+            "34903F4FC47658FDE9108E07BF0FEE98C6A04154A97EA5A2FE49E5EC1833DC46",
+            "25478BC0CA4181C109160D91C14F970364D60D518D4D371CB35F2AD6E02D70C1"],
+        "essentia" => ["35B833C8958E4CFE6DCC1C71ED42ED5DCBDFE90E5B04826FF69A4CBDAA71B10D"],
+        "ffmpeg" => ["3AB4A9C404504EBFF6662D6A48661DB952F88EE7FB7D5949A711CAD7A763B2CF"],
+        "ffprobe" => ["FF181A5B52664AAE7A9F673C3A718440706B33511E8A3E38064FF4F21F1A7BED"],
+        "fpcalc" => ["1FFF0E00387AE96EB461F9913511E3ADFD4F634CF80C67C761FC88F69027251E"],
+        _ => []
     };
 
     private static bool IsToolFile(string path, string name)
@@ -39,7 +42,13 @@ public sealed class ComponentIdentity(ISignatureCheck signature, PinnedThumbprin
             && Guid.TryParseExact(file.AsSpan(name.Length + 1, 32), "N", out _);
     }
 
-    public SourceComponent Read(string id, string path)
+    /// <summary>Read a file that will be installed. It must be signed by HALRAD or match an approved digest.</summary>
+    public SourceComponent Read(string id, string path) => Read(id, path, mustTrust: true);
+
+    /// <summary>Read a file already on disk, to compare or replace it. An old copy does not need to be trusted.</summary>
+    public SourceComponent ReadInstalled(string id, string path) => Read(id, path, mustTrust: false);
+
+    private SourceComponent Read(string id, string path, bool mustTrust)
     {
         string name = SourceComponent.FileNameFor(id);
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
@@ -47,13 +56,13 @@ public sealed class ComponentIdentity(ISignatureCheck signature, PinnedThumbprin
         using var handle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (handle.Length is <= 0 or > SourceComponent.MaxBytes)
             throw new InvalidDataException($"Invalid size for {name}.");
-        var approved = ApprovedDigest(id);
-        if (approved is null && !pins.IsAcceptable(signature.Check(path)))
-            throw new InvalidDataException($"{name} does not have a trusted HALRAD signature.");
         var hash = Convert.ToHexStringLower(SHA256.HashData(handle));
-        if (id == "diffycat" && hash == SourceComponent.BundledDiffyCatSha256) approved = SourceComponent.BundledDiffyCatSha256;
-        if (approved is not null && (!IsToolFile(path, name) || !approved.Equals(hash, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException($"{name} does not match the approved filename and SHA-256 digest.");
+        if (mustTrust)
+        {
+            bool approved = IsToolFile(path, name) && ApprovedDigests(id).Contains(hash, StringComparer.OrdinalIgnoreCase);
+            if (!approved && (SourceComponent.HelperIds.Contains(id) || !pins.IsAcceptable(signature.Check(path))))
+                throw new InvalidDataException($"{name} is not signed by HALRAD and is not an approved build.");
+        }
         var v = FileVersionInfo.GetVersionInfo(path);
         if (!SourceComponent.HelperIds.Contains(id)
             && (!Matches(id, v.ProductName, v.OriginalFilename) || string.IsNullOrWhiteSpace(v.ProductVersion)))

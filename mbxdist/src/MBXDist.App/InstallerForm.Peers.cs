@@ -38,6 +38,7 @@ public sealed partial class InstallerForm
     private CancellationTokenSource? _scan;
     private ReplicationPlan? _replication;
     private bool _redrawing;
+    private bool _selecting;
     private string? _preferredHubId;
     private readonly Label _preferenceError = Note("Remember selection");
     private bool IsPeer => _sources.SelectedItem is InstallerPresenter.Peer;
@@ -92,10 +93,19 @@ public sealed partial class InstallerForm
                 _preferredHubId = selected.HubId;
             await ReviewSelectionAsync();
         };
-        _cast.CheckedChanged += async (_, _) => await ReviewSelectionAsync();
-        _go.CheckedChanged += async (_, _) => await ReviewSelectionAsync();
-        _trueDat.CheckedChanged += async (_, _) => await ReviewSelectionAsync();
-        _diffyCat.CheckedChanged += async (_, _) => await ReviewSelectionAsync();
+        foreach (var box in new[] { _cast, _go, _trueDat, _diffyCat })
+            box.CheckedChanged += async (_, _) => { if (!_selecting) await ReviewSelectionAsync(); };
+    }
+
+    private bool InstalledHere(string id) => _disk.Copies(id).Any(copy => SameFolder(copy.Folder, TargetLabel(id)));
+
+    // Everything installed is always compared. A box only adds a component that is not installed yet.
+    private void SelectInstalled()
+    {
+        _selecting = true;
+        foreach (var (box, id) in new[] { (_cast, "cast"), (_go, "go"), (_trueDat, "truedat"), (_diffyCat, "diffycat") })
+            if (InstalledHere(id)) box.Checked = true;
+        _selecting = false;
     }
 
     private async Task ReviewSelectionAsync()
@@ -405,6 +415,7 @@ public sealed partial class InstallerForm
             }
             _suggestTrueDat = false;
         }
+        SelectInstalled();
         ShowLibraryPicker();
         ResetOffer();
         if (_sources.SelectedItem is null) { _status.Text = "Choose Peer or Internal to see the available builds."; return; }
@@ -448,8 +459,8 @@ public sealed partial class InstallerForm
             }, token);
             if (token.IsCancellationRequested) return;
             _sourcePath.Text = $"Copy from  {resolved.Root}";
-            _trueDat.Enabled = _trueDat.Checked || hasTrueDat;
-            _diffyCat.Enabled = _diffyCat.Checked || hasDiffyCat;
+            _trueDat.Enabled = !InstalledHere("truedat") && (_trueDat.Checked || hasTrueDat);
+            _diffyCat.Enabled = !InstalledHere("diffycat") && (_diffyCat.Checked || hasDiffyCat);
             _service.VerifyFolderFiles(resolved);
             resolved.IncludeTrueDat = _trueDat.Checked;
             resolved.IncludeDiffyCat = _diffyCat.Checked;
@@ -482,8 +493,8 @@ public sealed partial class InstallerForm
         }
         var name = source is PeerSource selected ? selected.Hub.Name : "folder";
         _components.Columns[2].HeaderText = $"From {name}";
-        _cast.Enabled = _cast.Checked || inventory.Components.Any(c => c.Id == "cast");
-        _go.Enabled = _go.Checked || inventory.Components.Any(c => c.Id == "go");
+        _cast.Enabled = !InstalledHere("cast") && (_cast.Checked || inventory.Components.Any(c => c.Id == "cast"));
+        _go.Enabled = !InstalledHere("go") && (_go.Checked || inventory.Components.Any(c => c.Id == "go"));
         ShowFiles(inventory);
         bool trueDat = !IsPeer && _trueDat.Checked, diffyCat = !IsPeer && _diffyCat.Checked;
         var excluded = source is FolderSource buildSource
@@ -513,7 +524,7 @@ public sealed partial class InstallerForm
         _apply.Enabled = _presenter.AcceptReview(revision, ready, blocked);
         if (_apply.Enabled) _replication = plan;
         _status.Text = blocked ?? (!ready
-            ? omitted ? "No updates to apply. Check the results above." : "Everything selected is up to date."
+            ? omitted ? "No updates to apply. Check the results above." : "Everything is up to date."
             : changes.Any(item => item.Action.EndsWith("(locked)", StringComparison.Ordinal))
                 ? "Click Update. You’ll be asked before MusicBee and its Shell close."
                 : omitted ? "Only the available changes will be applied. Other files will stay as they are."
@@ -534,27 +545,29 @@ public sealed partial class InstallerForm
                 "truedat" => _trueDat.Checked, "diffycat" => _diffyCat.Checked, _ => true
             };
             var target = TargetLabel(id);
-            var installed = _disk.Copies(id).FirstOrDefault(copy => SameFolder(copy.Folder, target))?.Version;
+            var copy = _disk.Copies(id).FirstOrDefault(found => SameFolder(found.Folder, target));
+            var installed = copy?.Version;
             var offered = inventory.Components.FirstOrDefault(file => file.Id == id)?.ProductVersion;
             var entries = plan.Items.Where(item => layout.Group(item.Id) == id && item.Selected).ToArray();
             var primary = entries.FirstOrDefault(item => item.Id == id);
             if (primary is not null) installed = primary.Installed == "Absent" ? null : primary.Installed;
-            if (!requested && installed is null) continue;
+            if (!requested) continue;
 
             string result;
-            if (!requested) result = "Not selected in Settings";
-            else if (excluded.TryGetValue(id, out var reason)) { result = reason; omitted = true; }
+            if (excluded.TryGetValue(id, out var reason)) { result = reason; omitted = true; }
             else if (offered is null) { result = "Not in this build"; omitted = true; }
             else result = InstallerPresenter.ResultFor(entries);
 
             string label = InstallerPresenter.ComponentName(id);
-            int index = _summary.Rows.Add(label, offered is null ? "—" : BuildLabel(offered).Split('+')[0],
-                installed is null ? NeedsLibrary(id) ? "Choose folder" : "Not installed" : BuildLabel(installed).Split('+')[0], result);
+            static string Dated(string text, DateTime? date) => date is { } day ? $"{text}\n{day:MMM d, yyyy h:mm tt}" : text;
+            int index = _summary.Rows.Add(label,
+                Dated(offered is null ? "—" : BuildLabel(offered).Split('+')[0], plan.Source.ModifiedUtc(id)?.ToLocalTime()),
+                installed is null ? NeedsLibrary(id) ? "Choose folder" : "Not installed"
+                    : Dated(BuildLabel(installed).Split('+')[0], copy?.Modified), result);
             var row = _summary.Rows[index];
             row.Cells[1].ToolTipText = offered ?? "";
             row.Cells[2].ToolTipText = installed is null ? target : $"{target}\n{installed}";
-            row.Cells[3].Style.ForeColor = !requested ? SystemColors.GrayText
-                : result == "Up to date" ? Color.DarkGreen
+            row.Cells[3].Style.ForeColor = result == "Up to date" ? Color.DarkGreen
                 : result is "Update available" or "Ready to install" ? Color.RoyalBlue : Color.SaddleBrown;
         }
         _summary.ClearSelection();

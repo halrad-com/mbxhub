@@ -20,6 +20,9 @@ public sealed partial class DistributionService
     private SourceComponent Read(string id, string path)
         => FixtureReader?.Invoke(id, path) ?? new ComponentIdentity(_signature, _policy).Read(id, path);
 
+    private SourceComponent ReadInstalled(string id, string path)
+        => FixtureReader?.Invoke(id, path) ?? new ComponentIdentity(_signature, _policy).ReadInstalled(id, path);
+
     // A peer offers bytes. Only the receiver turns the selected roles into an installation manifest.
     private sealed class ReplicationPackage
     {
@@ -173,6 +176,9 @@ public sealed partial class DistributionService
         var warnings = new List<string>();
         var adopting = new List<string>();
         string? blocker = null;
+        bool mainToolNewer = false;
+        // The Hub plugin is only in use while MusicBee runs. The restart prompt closes MusicBee, the Shell and MBXGO.
+        bool musicBeeRunning = FileLock.IsLocked(package.Target("hub")) || FileLock.IsLocked(package.Target("shell"));
         bool changed = saved is null || saved.HubId != hubId || saved.Folder != folder
             || saved.Cast != cast || saved.Go != go || saved.Pending || saved.TrueDat != trueDat
             || saved.DiffyCat != diffyCat;
@@ -197,12 +203,19 @@ public sealed partial class DistributionService
             try
             {
                 var path = package.Target(id);
-                var installed = File.Exists(path) ? Read(id, path) : null;
+                var installed = File.Exists(path) ? ReadInstalled(id, path) : null;
                 localLabel = installed?.ProductVersion ?? "Absent";
                 if (selected)
                 {
                     before[id] = installed?.Sha256;
-                    var difference = BuildComparison.Compare(installed, offered);
+                    var difference = BuildComparison.Compare(installed, offered,
+                        installed is null ? null : File.GetLastWriteTimeUtc(path), source.ModifiedUtc(id));
+                    // TrueDat runs with the four helpers it was built with. A newer TrueDat brings its own.
+                    if (id == "truedat") mainToolNewer = difference == BuildChange.Newer;
+                    else if (mainToolNewer && SourceComponent.HelperIds.Contains(id)
+                        && difference is BuildChange.Older or BuildChange.Different or BuildChange.Conflict) difference = BuildChange.Newer;
+                    System.Diagnostics.Trace.TraceInformation("Compared {0}. Installed {1:o}. Source {2:o}. {3}.", file,
+                        installed is null ? null : File.GetLastWriteTimeUtc(path), source.ModifiedUtc(id), difference);
                     if (id == "diffycat" && difference != BuildChange.Identical
                         && source is FolderSource { DiffyCatNotice: { } notice }) warnings.Add(notice);
                     action = difference switch
@@ -241,10 +254,10 @@ public sealed partial class DistributionService
                         changed = true;
                         if (FileLock.IsLocked(path))
                         {
-                            // A Cast plugin in this installation can use the same restart as Hub + Shell.
-                            var localCast = group == "cast" && string.Equals(Path.TrimEndingDirectorySeparator(
+                            // Cast and Go in this installation can use the same restart as Hub + Shell.
+                            var restartFrees = (group == "cast" || group == "go" && musicBeeRunning) && string.Equals(Path.TrimEndingDirectorySeparator(
                                 intent.FolderFor(id)), root, StringComparison.OrdinalIgnoreCase);
-                            if (optional && !localCast) excluded![group] = $"Close the app using {file} and refresh";
+                            if (optional && !restartFrees) excluded![group] = $"Close the app using {file} and refresh";
                             else action += " (locked)";
                         }
                     }
@@ -402,7 +415,7 @@ public sealed partial class DistributionService
             {
                 ct.ThrowIfCancellationRequested();
                 var path = PathOf(file);
-                var actual = observed[file.Id] = File.Exists(path) ? Read(file.Id, path) : null;
+                var actual = observed[file.Id] = File.Exists(path) ? ReadInstalled(file.Id, path) : null;
                 var waiting = pending[file.Id] = File.Exists(path + ".pending") ? Read(file.Id, path + ".pending") : null;
                 if (waiting is not null && (state.Replication?.Pending != true || !state.Replication.Components.Contains(waiting)))
                     throw new VerificationException($"Unexpected pending file for {file.FileName}.");
@@ -445,6 +458,8 @@ public sealed partial class DistributionService
                     }
                     finally { if (File.Exists(temp)) File.Delete(temp); }
                 }
+                // The installed file keeps the date of the build, not of the installation.
+                if (source?.ModifiedUtc(file.Id) is { } built) File.SetLastWriteTimeUtc(cache, built);
                 Log("Debug", $"Verified {file.FileName}.");
             }
 
@@ -455,7 +470,7 @@ public sealed partial class DistributionService
             void CheckDestination(SourceComponent file)
             {
                 var path = PathOf(file);
-                if ((File.Exists(path) ? Read(file.Id, path) : null) != observed[file.Id]
+                if ((File.Exists(path) ? ReadInstalled(file.Id, path) : null) != observed[file.Id]
                     || (File.Exists(path + ".pending") ? Read(file.Id, path + ".pending") : null) != pending[file.Id])
                     throw new VerificationException($"Destination changed for {file.FileName}. Review again.");
             }

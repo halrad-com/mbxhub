@@ -21,6 +21,8 @@ public sealed class FolderSource : IReplicationSource
     public Func<string, string, SourceComponent>? VerifyFile { get; set; }
     private readonly Dictionary<string, string> _unavailable = new();
     public IReadOnlyDictionary<string, string> Unavailable => _unavailable;
+    private readonly Dictionary<string, DateTime> _modified = new();
+    public DateTime? ModifiedUtc(string componentId) => _modified.TryGetValue(componentId, out var date) ? date : null;
 
     // Availability is just a hint. Do not read optional binaries or require access
     // to a neighboring folder to review a Hub-only installation.
@@ -93,8 +95,6 @@ public sealed class FolderSource : IReplicationSource
     private async Task CheckDiffyCatCopiesAsync(string path, SourceComponent component, CancellationToken ct)
     {
         if (component.Id != "diffycat") return;
-        if (component.Sha256 is not (SourceComponent.DiffyCatSha256 or SourceComponent.BundledDiffyCatSha256))
-            throw new InvalidDataException($"Unrecognized DiffyCat build in {path}.");
         if (Layout.Resource(component.Id).FallbackUrl is not { } other) return;
         var bundled = CheckedPath(Base(component.Id), other);
         if (path == bundled || !File.Exists(bundled)) return;
@@ -102,10 +102,7 @@ public sealed class FolderSource : IReplicationSource
         if (copy.Length is <= 0 or > SourceComponent.MaxBytes)
             throw new InvalidDataException($"Invalid size for {bundled}.");
         var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(copy, ct).ConfigureAwait(false));
-        if (hash != component.Sha256 && (component.Sha256 != SourceComponent.DiffyCatSha256
-            || hash != SourceComponent.BundledDiffyCatSha256))
-            throw new InvalidDataException($"Conflicting DiffyCat builds in {path} and {bundled}. Check the build folder.");
-        DiffyCatNotice = $"Warning — two DiffyCat copies. Using {path}. Also found {bundled}.";
+        if (hash != component.Sha256) DiffyCatNotice = $"Warning — two DiffyCat copies. Using {path}. Also found {bundled}.";
     }
 
     // Windows path and PE metadata APIs can block on a network share. Keep them off the window thread.
@@ -117,6 +114,7 @@ public sealed class FolderSource : IReplicationSource
         _inventory = null;
         DiffyCatNotice = null;
         _unavailable.Clear();
+        _modified.Clear();
         var components = new List<SourceComponent>();
         foreach (var id in Layout.Roles)
         {
@@ -134,6 +132,7 @@ public sealed class FolderSource : IReplicationSource
                     continue;
                 }
 
+                _modified[id] = File.GetLastWriteTimeUtc(path);
                 SourceComponent component;
                 if (VerifyFile is { } verify) component = verify(id, path);
                 else

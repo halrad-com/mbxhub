@@ -50,6 +50,15 @@ internal static class MusicBeeRestart
         if (reopen && !await CloseAsync(player!, false))
             return pending with { Text = "The update is saved. Exit MusicBee completely, then finish the update." };
 
+        // MBXHub stops MBXGO as MusicBee closes. Give it a moment to exit.
+        var goPath = FeedValidation.UnderRoot(plugins, "mbxgo.exe");
+        for (int wait = 0; wait < 40; wait++)
+        {
+            using var go = Find(goPath);
+            if (go is null) break;
+            await Task.Delay(250);
+        }
+
         using var runningPlayer = Find(playerPath);
         using var runningShell = Find(shellPath);
         if (runningPlayer is not null || runningShell is not null)

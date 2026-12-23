@@ -7,9 +7,6 @@ namespace MBXDist.Core.Model;
 public sealed record SourceComponent(string Id, string Version, string ProductVersion, long Size, string Sha256)
 {
     public const long MaxBytes = 256L * 1024 * 1024;
-    // The standalone and bundled DiffyCat builds have the same numeric version.
-    public const string DiffyCatSha256 = "a8d570b8d6b90f541fb0308031b8c37741b4568d4e3e14e7e04f0e89c80f92e5";
-    public const string BundledDiffyCatSha256 = "34903f4fc47658fde9108e07bf0fee98c6a04154a97ea5a2fe49e5ec1833dc46";
 
     public static IReadOnlyList<string> Ids => InstallManifest.Default.PeerRoles;
     public static IReadOnlyList<string> HelperIds => InstallManifest.Default.Helpers;

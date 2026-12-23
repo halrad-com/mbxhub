@@ -28,7 +28,7 @@ Open `mbxdist.exe` and use **Source**. For a first trial, use the [playbook's di
 
 The internal EXE opens in **Internal (Folder)** on first use. **Peer (Local network)** is also available. To use Stable or Preview, use a [client built with the public catalog](PLAYBOOK.md#2-prepare-the-carrier). Opening the window and reviewing sources do not install anything. The window remembers your local source, destination and optional component choices as you select them. Reopen the same config to check for changes, even if you closed the window before installing. A pending installation takes precedence over a saved selection.
 
-**For repeat updates**, open MBXDist. It compares the saved source with installed files automatically. Click **Update** once for a newer build of the same verified selection. **Up to date** means there is nothing to install. Click **Refresh** to check again while the window is open.
+**For repeat updates**, open MBXDist. It compares the saved source with every installed component automatically. Identical files are up to date. A higher version or build number is newer. When versions cannot decide, the newer file date does. Installed files keep the date of the build. Click **Update** once for a newer build of the same verified selection. **Up to date** means there is nothing to install. Click **Refresh** to check again while the window is open.
 
 ### Pull from a Hub
 
@@ -51,7 +51,7 @@ With no saved folder, MBXDist checks the folder containing `mbxdist.exe`, the wo
 
 To switch builds, click **Choose source…**. Select the folder you want to **copy from**, either the build root (for example `\\build-pc\builds\current`) or its `publish` subfolder. MBXDist looks for `mb_MBXHub.dll` and `MBXHub.exe` together. It checks the selected directory first and only looks one level down in `publish` if neither core file or its pending replacement is present. The window shows the resolved source. A local directory works too. You do not need a running Hub, a mapped drive, a release feed or a manifest in the build folder. The two files must have identical full product version stamps, including build metadata.
 
-Folder builds can also offer **TrueDat + 4 helpers** and **DiffyCat**. MBXDist checks `truedat` beside `publish` for TrueDat, Essentia, FFmpeg, FFprobe, fpcalc and DiffyCat. It can also find `diffycat\diffycat.exe` beside `publish`. If both copies exist, MBXDist warns you and prefers the standalone `diffycat` output. It accepts identical approved copies or the recognized standalone build alongside the older bundled build. Other conflicts stop the review. Peer sources only offer the Hub plugin, Shell, Cast and Go.
+Folder builds can also offer **TrueDat + 4 helpers** and **DiffyCat**. MBXDist checks `truedat` beside `publish` for TrueDat, Essentia, FFmpeg, FFprobe, fpcalc and DiffyCat. It can also find `diffycat\diffycat.exe` beside `publish`. If both copies exist, MBXDist warns you and prefers the standalone `diffycat` output. Peer sources only offer the Hub plugin, Shell, Cast and Go.
 
 ### Review and replicate
 
@@ -70,7 +70,7 @@ Select **TrueDat + 4 helpers** to see **Install TrueDat to**. Pick a detected co
 
 **Default library** appears when several libraries are available and a selected tool still uses the library default. MBXDist suggests the only library already containing tools if there is a single match. Without a detected library the fallback is `Library\truedat` under MusicBee. Choosing a folder leaves MusicBee's active library and Hub settings alone.
 
-For the first installation, click **Install…** at the bottom of the window, check the source and destination paths and choose **Yes**. The button and status stay visible while you scroll. Source, folder and component changes require review. Keep the source separate from every destination. MBXDist checks file sizes and hashes, verifies the expected signer and product identity for signed files and accepts only the specific unsigned DiffyCat and helper binaries whose SHA-256 hashes are included in the client. New unsigned builds require updated hashes.
+For the first installation, click **Install…** at the bottom of the window, check the source and destination paths and choose **Yes**. The button and status stay visible while you scroll. Source, folder and component changes require review. Keep the source separate from every destination. MBXDist checks file sizes and hashes, verifies the expected signer and product identity for signed files and accepts only the specific unsigned DiffyCat and helper binaries whose SHA-256 hashes are included in the client. A DiffyCat build signed by HALRAD needs no hash. New unsigned builds require updated hashes.
 
 Choose **Verify installed files**. If an application holds a file open, close it and choose **Finish pending files**. Verified staging in `<config>.work` can finish offline. CLI `repair` can restore the recorded build from the cache or a source still offering those exact bytes.
 

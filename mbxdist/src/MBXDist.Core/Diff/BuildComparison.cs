@@ -7,7 +7,9 @@ public enum BuildChange { Absent, Identical, Newer, Older, Different, Conflict, 
 
 public static class BuildComparison
 {
-    public static BuildChange Compare(SourceComponent? local, SourceComponent? offer)
+    /// <summary>Same bytes are identical. A version or build number decides when it can. Otherwise the newer file date wins.</summary>
+    public static BuildChange Compare(SourceComponent? local, SourceComponent? offer,
+        DateTime? localModifiedUtc = null, DateTime? offerModifiedUtc = null)
     {
         if (offer is null) return BuildChange.Unavailable;
         if (local is null) return BuildChange.Absent;
@@ -15,10 +17,13 @@ public static class BuildComparison
         if (string.Equals(local.Sha256, offer.Sha256, StringComparison.OrdinalIgnoreCase))
             return local.ProductVersion == offer.ProductVersion && local.Version == offer.Version && local.Size == offer.Size
                 ? BuildChange.Identical : BuildChange.Conflict;
-        if (local.ProductVersion == offer.ProductVersion) return BuildChange.Conflict;
-        var order = PackageVersion.Parse(offer.Version).CompareTo(PackageVersion.Parse(local.Version));
+        bool sameStamp = local.ProductVersion == offer.ProductVersion;
+        var order = sameStamp ? 0 : PackageVersion.Parse(offer.Version).CompareTo(PackageVersion.Parse(local.Version));
         if (order == 0 && Epoch(local.ProductVersion) is ulong before && Epoch(offer.ProductVersion) is ulong after)
             order = after.CompareTo(before);
+        if (order == 0 && localModifiedUtc is { } installed && offerModifiedUtc is { } offered)
+            order = offered.CompareTo(installed);
+        if (order == 0 && sameStamp) return BuildChange.Conflict;
         return order switch { > 0 => BuildChange.Newer, < 0 => BuildChange.Older, _ => BuildChange.Different };
     }
 

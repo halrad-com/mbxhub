@@ -30,6 +30,8 @@ public static class FileLock
             using (var source = File.OpenRead(stagedPath))
             using (var destination = new FileStream(adjacent, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             { source.CopyTo(destination); destination.Flush(true); }
+            // Keep the build's date, as a normal file copy does. The next comparison depends on it.
+            File.SetLastWriteTimeUtc(adjacent, File.GetLastWriteTimeUtc(stagedPath));
             if (File.Exists(targetPath)) File.Replace(adjacent, targetPath, null);
             else File.Move(adjacent, targetPath);
             File.Delete(stagedPath);

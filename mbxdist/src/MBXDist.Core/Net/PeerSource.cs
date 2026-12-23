@@ -12,6 +12,8 @@ public interface IReplicationSource
 {
     Task<SourceInventory> ReadInventoryAsync(CancellationToken ct);
     Task StageAsync(string componentId, string snapshotId, string destination, CancellationToken ct);
+    /// <summary>The source file's modified date, or null when the source does not report one.</summary>
+    DateTime? ModifiedUtc(string componentId) => null;
 }
 
 /// <summary>Both sources write only a new private staging file. The installer separately checks the signed image and role.</summary>
