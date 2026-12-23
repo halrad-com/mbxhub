@@ -33,7 +33,7 @@ Let a manifest point to files in another location, including a web address, so M
 - The manifest can hold several versions of a file. What it holds decides what MBXDist can offer:
   - **Current** is the recommended build, from `mbxhub.com/downloads/rc/`.
   - **Preview** is always the latest build, for people who choose it, from `mbxhub.com/downloads/preview/`.
-  - **Previous** lists one build for each version folder in [`publish`](../publish), newest version first. It uses the latest build in the folder, which is the one with the highest build number in its name. Not every folder has a `latest` zip.
+  - **Previous** lists one build for each version folder in [`publish`](../publish), newest version first. It uses the latest build in the folder, which is the one with the highest build number in its name. Labels such as DV, EV and RC are shown as they are and never used to sort or compare. Not every folder has a `latest` zip.
 - Adding a build to `publish` also writes its manifest rows, in the same step. The rows list the files in that bundle, so a build with fewer files simply has fewer rows.
 - Builds already in `publish` have no manifest rows. They can be added later by reading the existing bundles.
 - Publishing a new build updates the Preview rows. Promoting a build to Current updates the Current rows. Each happens in the same step as the file copy.
