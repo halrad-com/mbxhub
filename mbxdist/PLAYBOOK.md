@@ -22,6 +22,22 @@ Install the [build prerequisites](README.md#development-and-verification). From 
 
 Take **`bin\publish\mbxdist.exe`** to the receiver. The script checks the version before replacing that file. The internal client is unsigned and framework-dependent. It requires the x64 .NET 10 Desktop Runtime and offers Peer and Internal without a public catalog or client self-update. It does not deploy the Hub or change a shared build folder. Prepare signed Hub components separately. For Stable and Preview, follow [public package preparation](#1-prepare-a-package) and [promotion](#2-prepare-the-carrier).
 
+## Update an installation
+
+1. Put the new build in the source folder, with `truedat` and `diffycat` beside `publish`.
+2. Open MBXDist on the receiving PC. It remembers the source and destination and compares every installed component. If the window is already open, click **Refresh**.
+3. Check the dates and results. Open **MBXHub** or **TrueDat** to see each file.
+4. Click **Update**. If MusicBee is using the files, choose **Restart now**, or choose **Later** and click **Finish update** when you are ready.
+5. Expect **Everything is up to date**.
+
+| Result | What to do |
+| --- | --- |
+| Update available | Click **Update**. |
+| Installed version is newer | Check that the source holds the build you want. MBXDist does not replace a newer file. A newer Hub or Shell on the receiving PC blocks the whole update. |
+| Cannot confirm a newer build | The files differ, but neither the versions nor the dates show which is newer. Check both builds. |
+| Could not verify a file | Hub, Shell, Cast, MBXGo and TrueDat must be signed by HALRAD. DiffyCat must be signed or have its hash in `ComponentIdentity.cs`. The four TrueDat helpers need their hashes there. After adding a hash, rebuild MBXDist. |
+| Not in this build | The source has no copy. The installed file stays in place. |
+
 ## Try a pull without changing MusicBee
 
 Start with a fresh config and an empty destination. The following PowerShell commands create a separate folder for each trial. Keep the session open for the verification steps.
@@ -66,6 +82,8 @@ $layout | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$config.manifest.
 
 Select the trial Plugins folder and **MBXGo**. Check that **Install to** shows `Plugins\Utilities` for Go. If you previously selected a custom Go folder, choose **Use default** on that row. Review and install. Use **Verify installed files**. Rename the trial override and click **Refresh**. The next review should propose the built-in Go destination, while verification still checks the recorded location. The previous copy stays in place.
 
+The manifest also describes the window. Change `displayName` to rename a row and `partOf` to move it under another one. For example, remove `partOf` from the `go` entry to give MBXGo its own top-level row. **Other files** only appears without a receiver's manifest.
+
 For a build with a different source layout, set `sourceFolder` to its actual child directory. To move the default TrueDat location under the library, change the directory part of `target.path` for TrueDat and all four helpers together. Leave `size`, `sha256` and `version` out of the template. MBXDist fills those fields from the selected build and verifies the files independently.
 
 ### B. Pull from a Hub
@@ -95,7 +113,7 @@ Expect every selected component to report `verified`. Compare the hashes with th
 | --- | --- |
 | Offer another build with the same numeric version and a different EV label | Review the full build stamps and replacement before approving. |
 | Change the source during transfer | The client must refuse changed bytes. Review the new inventory before retrying. |
-| Hold a destination file open during an update | After the client reports pending, disconnect the source, release the file and choose **Finish pending files**. Verify again offline. |
+| Hold a destination file open during an update | After the client reports pending, disconnect the source, release the file and choose **Finish update**. Verify again offline. |
 | Remove an optional file from the next offer | The existing copy stays in place. Review the saved preference when the component returns. |
 | Reopen with the same config | Check the saved source, destination and selection. Unqualified CLI `check` and `update` must refuse a silent move to a channel. |
 | Return to a published channel | Finish pending work first. Open the client with the embedded catalog and the same config. Confirm the channel, destination and any downgrade. |
@@ -166,6 +184,10 @@ Only then review the signed artifacts and marker together for an explicitly auth
 A newer client may recommend an older package, but already-newer installations are `ahead` and remain untouched. This is not an automatic rollback. An explicit channel switch can authorize a downgrade. Peer and folder installs require confirmation of the reviewed versions.
 
 For certificate rotation, add the successor **SHA-256** certificate hash alongside the old pin, ship the transition client signed with the old certificate, then move to the new signer after clients have the transition. Remove the old pin only in a subsequent deliberate release.
+
+## Backlog
+
+Installing the other files in a build and checking for builds online are listed in [BACKLOG.md](BACKLOG.md).
 
 ## Adding family members
 

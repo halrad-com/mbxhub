@@ -28,7 +28,24 @@ Open `mbxdist.exe` and use **Source**. For a first trial, use the [playbook's di
 
 The internal EXE opens in **Internal (Folder)** on first use. **Peer (Local network)** is also available. To use Stable or Preview, use a [client built with the public catalog](PLAYBOOK.md#2-prepare-the-carrier). Opening the window and reviewing sources do not install anything. The window remembers your local source, destination and optional component choices as you select them. Reopen the same config to check for changes, even if you closed the window before installing. A pending installation takes precedence over a saved selection.
 
-**For repeat updates**, open MBXDist. It compares the saved source with every installed component automatically. Identical files are up to date. A higher version or build number is newer. When versions cannot decide, the newer file date does. Installed files keep the date of the build. Click **Update** once for a newer build of the same verified selection. **Up to date** means there is nothing to install. Click **Refresh** to check again while the window is open.
+**For repeat updates**, open MBXDist. It compares the saved source with every installed component automatically. Identical files are up to date. A higher version or build number is newer. When versions cannot decide, the newer file date does. Installed files keep the date of the build. Click **Update** once to install everything that is newer. **Up to date** means there is nothing to install. Click **Refresh** to check again while the window is open.
+
+If MusicBee or its Shell is using the files, MBXDist asks before closing them. **Restart now** closes MusicBee and its Shell, finishes the update and opens MusicBee again. **Later** keeps the verified files ready. Click **Finish update** when you want to continue.
+
+### Read the results
+
+Each row shows the version and date in the source, the version and date installed here, and the result. A Hub source supplies versions without dates. Click **MBXHub**, **TrueDat** or **Other files** to open or close the rows under it.
+
+| Row | What it holds |
+| --- | --- |
+| MBXHub | Hub, Shell, Cast and MBXGo. It is up to date only when all of the listed parts are. |
+| TrueDat | Essentia, FFmpeg, FFprobe and fpcalc. The helpers show dates only. |
+| DiffyCat | A single file. |
+| Other files | The remaining files in the `publish`, `truedat` and `diffycat` folders. MBXDist lists them and does not install them. |
+
+MBXHub and TrueDat open by themselves when a part needs attention. The window sizes itself to its rows and follows the Windows light or dark app theme when it starts.
+
+**Settings** holds the source, destination and component choices. **Back to updates** returns to the results.
 
 ### Pull from a Hub
 
@@ -57,7 +74,7 @@ Folder builds can also offer **TrueDat + 4 helpers** and **DiffyCat**. MBXDist c
 
 1. Check **Install to (Hub + Shell)**. MBXDist remembers your destination. With no saved choice it suggests a single running MusicBee installation. Choose from the list if several are running. **Choose destination…** accepts the MusicBee folder or its existing `Plugins` folder. Use a different config for another installation.
 2. Compare **Found on disk** with **Install to**. An existing copy may be in a different folder from the selected destination. Click a duplicate warning to see all matching paths. **Refresh** rescans running installations and files. This scan looks up to three folders deep and also checks custom destinations. Backup copies do not redirect updates.
-3. Select optional components and click an **Install to** path for **Change folder…** or **Use default**. MBXDist remembers each choice. Changing a path leaves the previous copy in place.
+3. Select any optional components you want to add. Installed components are always included. Click an **Install to** path for **Change folder…** or **Use default**. MBXDist remembers each choice. Changing a path leaves the previous copy in place.
 
 | Component | Default destination |
 | --- | --- |
@@ -72,7 +89,7 @@ Select **TrueDat + 4 helpers** to see **Install TrueDat to**. Pick a detected co
 
 For the first installation, click **Install…** at the bottom of the window, check the source and destination paths and choose **Yes**. The button and status stay visible while you scroll. Source, folder and component changes require review. Keep the source separate from every destination. MBXDist checks file sizes and hashes, verifies the expected signer and product identity for signed files and accepts only the specific unsigned DiffyCat and helper binaries whose SHA-256 hashes are included in the client. A DiffyCat build signed by HALRAD needs no hash. New unsigned builds require updated hashes.
 
-Choose **Verify installed files**. If an application holds a file open, close it and choose **Finish pending files**. Verified staging in `<config>.work` can finish offline. CLI `repair` can restore the recorded build from the cache or a source still offering those exact bytes.
+Choose **Verify installed files**. If an application holds a file open, close it and choose **Finish update**. Verified staging in `<config>.work` can finish offline. CLI `repair` can restore the recorded build from the cache or a source still offering those exact bytes.
 
 ### Configure the receiver’s manifest
 
@@ -157,4 +174,4 @@ Run `.\build-mbxdist.cmd -Test` to test the Release solution before publishing t
 
 The solution tests cover the engine, window presentation, command parsing, executable invocation, handoff, and update, verification and repair. Set `MBXDIST_SIGNED_FIXTURE` and `MBXDIST_SIGNED_THUMBPRINT` (SHA-256) to exercise real signature acceptance. Otherwise that test is skipped. Run `.\tools\tests\packaging.tests.ps1` separately for the packaging scripts.
 
-See [PLAYBOOK.md](PLAYBOOK.md) for a disposable trial, recovery checks, channel validation, signing and release staging.
+See [PLAYBOOK.md](PLAYBOOK.md) for a disposable trial, recovery checks, channel validation, signing and release staging. See [BACKLOG.md](BACKLOG.md) for unscheduled work.
