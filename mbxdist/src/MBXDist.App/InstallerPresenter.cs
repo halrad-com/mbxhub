@@ -109,10 +109,10 @@ public sealed class InstallerPresenter
             && selected.All(item => item.Action is "Update" or "Update (locked)" or "Up to date");
     }
 
-    internal static string ComponentName(string group) => group switch
+    internal static string ComponentName(string id) => id switch
     {
-        "hub" => "MBXHub + Shell", "cast" => "MBXCast", "go" => "MBXGo",
-        "truedat" => "TrueDat", "diffycat" => "DiffyCat", _ => group
+        "hub" => "MBXHub", "shell" => "MBXHub Shell", "cast" => "MBXCast", "go" => "MBXGo",
+        "truedat" => "TrueDat", "diffycat" => "DiffyCat", _ => id
     };
 
     internal static string ResultFor(IEnumerable<ReplicationItem> group)

@@ -538,7 +538,7 @@ public sealed partial class InstallerForm
         var layout = plan.Intent.Folders.Layout ?? InstallManifest.Default;
         foreach (var id in IsPeer ? SourceComponent.Ids : SourceComponent.FolderIds)
         {
-            if (layout.Group(id) != id) continue; // One row for Hub + Shell and one for TrueDat + its helpers.
+            if (SourceComponent.HelperIds.Contains(id)) continue; // TrueDat's row covers its four helpers.
             var requested = id switch
             {
                 "cast" => _cast.Checked, "go" => _go.Checked,
@@ -548,7 +548,7 @@ public sealed partial class InstallerForm
             var copy = _disk.Copies(id).FirstOrDefault(found => SameFolder(found.Folder, target));
             var installed = copy?.Version;
             var offered = inventory.Components.FirstOrDefault(file => file.Id == id)?.ProductVersion;
-            var entries = plan.Items.Where(item => layout.Group(item.Id) == id && item.Selected).ToArray();
+            var entries = plan.Items.Where(item => (item.Id == id || id == "truedat" && layout.Group(item.Id) == id) && item.Selected).ToArray();
             var primary = entries.FirstOrDefault(item => item.Id == id);
             if (primary is not null) installed = primary.Installed == "Absent" ? null : primary.Installed;
             if (!requested) continue;
