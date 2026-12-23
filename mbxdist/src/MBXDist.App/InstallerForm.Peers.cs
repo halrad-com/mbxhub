@@ -515,7 +515,7 @@ public sealed partial class InstallerForm
         _status.Text = blocked ?? (!ready
             ? omitted ? "No updates to apply. Check the results above." : "Everything selected is up to date."
             : changes.Any(item => item.Action.EndsWith("(locked)", StringComparison.Ordinal))
-                ? "Close MusicBee and MBXHub before updating. Files still in use will wait."
+                ? "Click Update. You’ll be asked before MusicBee and its Shell close."
                 : omitted ? "Only the available changes will be applied. Other files will stay as they are."
                 : direct ? "Updates available." : "Review the changes before installing.");
     }
@@ -568,7 +568,7 @@ public sealed partial class InstallerForm
             $"{item.Action}   {Path.Combine(plan.Intent.FolderFor(item.Id), SourceComponent.FileNameFor(item.Id))}\n{BuildLabel(item.Installed)} → {BuildLabel(item.Offered)}");
         string text = $"Source — copy from {source}\nInstall to the following locations\n\n{string.Join("\n\n", lines)}";
         if (plan.Warning is not null) text += "\n\n" + plan.Warning;
-        if (_state.Replication?.Pending == true) text += "\n\nTo finish the pending build instead, choose No and click Finish pending files.";
+        if (_state.Replication?.Pending == true) text += "\n\nTo finish the saved build instead, choose No and click Finish update.";
         return MessageBox.Show(this, text + "\n\nInstall these files?", "Review MBXHub files",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }

@@ -241,8 +241,10 @@ public sealed partial class DistributionService
                         changed = true;
                         if (FileLock.IsLocked(path))
                         {
-                            if (optional) excluded![group] = group == "cast" ? "Close MusicBee and refresh"
-                                : $"Close the app using {file} and refresh";
+                            // A Cast plugin in this installation can use the same restart as Hub + Shell.
+                            var localCast = group == "cast" && string.Equals(Path.TrimEndingDirectorySeparator(
+                                intent.FolderFor(id)), root, StringComparison.OrdinalIgnoreCase);
+                            if (optional && !localCast) excluded![group] = $"Close the app using {file} and refresh";
                             else action += " (locked)";
                         }
                     }
@@ -483,7 +485,7 @@ public sealed partial class DistributionService
 
             DistributionResult Pending(string reason)
             {
-                var message = $"{reason} Close the program using these files, then resume this build.";
+                var message = $"{reason} The update is saved. Close the program using the file and resume the update.";
                 Log("Warning", message);
                 return new(20, new { pending = true, message }, message, state.Channel);
             }

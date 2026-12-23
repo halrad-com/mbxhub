@@ -44,7 +44,7 @@ public sealed partial class InstallerForm : Form
         BackgroundColor = SystemColors.Window, BorderStyle = BorderStyle.None, CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal
     };
     private readonly Button _review = new() { Text = "&Refresh", AutoSize = true };
-    private readonly Button _resume = new() { Text = "Finish &pending files", AutoSize = true };
+    private readonly Button _resume = new() { Text = "&Finish update", AutoSize = true };
     private readonly Button _verify = new() { Text = "&Verify installed files", AutoSize = true };
     private readonly Label _installed = Note("Installed build");
     private readonly Label _available = Note("Published builds");
@@ -414,7 +414,7 @@ public sealed partial class InstallerForm : Form
         var saved = state.Replication;
         var build = saved?.Components.FirstOrDefault(c => c.Id == "hub")?.ProductVersion;
         _installed.Text = saved?.Pending == true
-            ? $"Pending {build} from {saved.Name} in {saved.Destination}. Close any program locking the files, then finish the pending files."
+            ? $"Update ready    {build}\nDestination    {saved.Destination}"
             : state.Packages.TryGetValue(Package, out var package) ? $"Recorded installation   {package.Version}" : "";
         _resume.Visible = saved?.Pending == true;
         _apply.Visible = saved?.Pending != true;
@@ -441,7 +441,7 @@ public sealed partial class InstallerForm : Form
         {
             _apply.Visible = false;
             _locations.Text = _installed.Text;
-            _status.Text = "Close the apps using these files, then choose Finish pending files.";
+            _status.Text = "Choose Finish update. If MusicBee needs to restart, you’ll be asked first.";
             return;
         }
         _apply.Visible = _sources.SelectedItem is not null;
@@ -503,6 +503,36 @@ public sealed partial class InstallerForm : Form
 
     private enum Operation { Apply, Resume, Verify }
 
+    private async Task<DistributionResult> OfferRestartAsync(DistributionResult pending, InstallPlan? published,
+        ReplicationState? intent, IProgress<InstallProgress> progress)
+    {
+        var destination = published?.Request.Destination ?? intent?.Destination;
+        if (destination is null) return pending;
+        if (published is null && (intent is null || !intent.Components.Any(file =>
+            file.Id is ("hub" or "shell" or "cast") && intent.Previous.GetValueOrDefault(file.Id) != file.Sha256
+            && SameFolder(intent.FolderFor(file.Id), destination)))) return pending;
+
+        // A published apply journals a new state fingerprint. Replan the same channel and version.
+        // Folder and peer updates resume the exact staged build, even when the source is offline.
+        Task<DistributionResult> Finish() => Task.Run(async () =>
+        {
+            if (published is not null)
+            {
+                var retry = await _service.PlanAsync(published.Request);
+                if (retry.TargetVersion != published.TargetVersion)
+                    throw new InvalidOperationException("The published version changed. Refresh before updating.");
+                return await _service.ApplyAsync(retry, progress);
+            }
+            var saved = new StateStore(_config).Load().Replication;
+            if (saved is not { Pending: true } || saved.SnapshotId != intent!.SnapshotId
+                || !SameFolder(saved.Destination, destination))
+                throw new InvalidOperationException("The pending update changed. Refresh before updating.");
+            return await _service.ResumeReplicationAsync(_config, progress);
+        });
+
+        return await MusicBeeRestart.FinishAsync(this, destination, pending, Finish, text => _status.Text = text);
+    }
+
     private async Task RunOperationAsync(Operation operation)
     {
         var published = _plan;
@@ -535,6 +565,7 @@ public sealed partial class InstallerForm : Form
         _status.Text = operation == Operation.Verify ? "Verifying recorded files…" : "Checking files…";
         bool handedOff = false;
         bool refreshLocal = false;
+        string? pendingMessage = null;
         bool verified = false;
         try
         {
@@ -546,11 +577,16 @@ public sealed partial class InstallerForm : Form
                 _ when local is not null => _service.ApplyReplicationAsync(local, progress),
                 _ => ApplyPublishedAsync(published!, progress)
             });
+            if (result.ExitCode == 20 && !result.HandedOff && operation != Operation.Verify)
+            {
+                result = await OfferRestartAsync(result, published, local?.Intent ?? _state.Replication, progress);
+                if (result.ExitCode == 20) pendingMessage = result.Text;
+            }
             handedOff = result.HandedOff;
             verified = operation == Operation.Verify && result.ExitCode == 0;
             refreshLocal = result.ExitCode == 0 && _sources.SelectedItem is string;
             _status.Text = result.Text;
-            if (result.ExitCode == 20) _status.Text += "\nClose the program holding the file and retry.";
+            if (result.ExitCode == 20) _summary.Rows.Clear();
         }
         catch (Exception ex) { _status.Text = ex.Message; }
         finally
@@ -566,10 +602,16 @@ public sealed partial class InstallerForm : Form
             await ReadStateAsync();
             if (IsDisposed) return;
             _inputs.Enabled = _actions.Enabled = true;
-            if (refreshLocal)
+            if (pendingMessage is not null)
+            {
+                if (_state.Replication?.Pending == true) _locations.Text = _installed.Text;
+                else if (published is not null) await ReviewAsync();
+                if (!IsDisposed) _status.Text = pendingMessage;
+            }
+            else if (refreshLocal)
             {
                 // The journal contains only applied groups. Keep the user's choices for the next check.
-                if (operation == Operation.Apply)
+                if (operation is Operation.Apply or Operation.Resume)
                 {
                     RememberSelection();
                     ShowSettings(false);

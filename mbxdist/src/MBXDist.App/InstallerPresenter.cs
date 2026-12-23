@@ -118,7 +118,7 @@ public sealed class InstallerPresenter
     internal static string ResultFor(IEnumerable<ReplicationItem> group)
     {
         var actions = group.Select(item => item.Action).ToArray();
-        if (actions.Any(action => action.Contains("(locked)", StringComparison.Ordinal))) return "Close MusicBee before updating";
+        if (actions.Any(action => action.Contains("(locked)", StringComparison.Ordinal))) return "Update available · Restart needed";
         if (actions.Contains("Conflicting build")) return "Conflicting builds";
         if (actions.Contains("Downgrade")) return "Installed version is newer";
         if (actions.Contains("Replace")) return "Cannot confirm a newer build";
