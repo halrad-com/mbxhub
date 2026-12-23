@@ -41,7 +41,7 @@ Each row shows the version and date in the source, the version and date installe
 | MBXHub | Hub, Shell, Cast and MBXGo. It is up to date only when all of the listed parts are. |
 | TrueDat | Essentia, FFmpeg, FFprobe and fpcalc. The helpers show dates only. |
 | DiffyCat | A single file. |
-| Other files | The remaining files in the `publish`, `truedat` and `diffycat` folders. MBXDist lists them and does not install them. |
+| Other files | The remaining files in the `publish`, `truedat` and `diffycat` folders. MBXDist lists them and does not install them. Click a file to read it and browse the rest. |
 
 MBXHub and TrueDat open by themselves when a part needs attention. The window sizes itself to its rows and follows the Windows light or dark app theme when it starts.
 

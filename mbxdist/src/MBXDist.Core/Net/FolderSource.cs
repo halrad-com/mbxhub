@@ -79,7 +79,7 @@ public sealed class FolderSource : IReplicationSource
     }
 
     /// <summary>A file shipped beside the components. MBXDist lists it but never installs it.</summary>
-    public sealed record OtherFile(string Role, string Name, DateTime ModifiedUtc);
+    public sealed record OtherFile(string Role, string Name, string FullPath, DateTime ModifiedUtc);
 
     // Name is relative to the folder of Role, whose destination is where the file would belong.
     public IReadOnlyList<OtherFile> OtherFiles()
@@ -103,7 +103,7 @@ public sealed class FolderSource : IReplicationSource
             if (!Directory.Exists(folder)) continue;
             foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", options).Take(500))
                 if (known.Add(file.FullName))
-                    found.Add(new OtherFile(id, Path.GetRelativePath(folder, file.FullName), file.LastWriteTimeUtc));
+                    found.Add(new OtherFile(id, Path.GetRelativePath(folder, file.FullName), file.FullName, file.LastWriteTimeUtc));
         }
         Trace.TraceInformation("Found {0} other files in the selected build.", found.Count);
         return found.OrderBy(file => file.Role != "hub").ThenBy(file => file.Role).ThenBy(file => file.Name, StringComparer.OrdinalIgnoreCase).ToArray();

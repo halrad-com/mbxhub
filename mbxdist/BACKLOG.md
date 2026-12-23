@@ -11,7 +11,6 @@ To make them useful:
 - Decide which files are worth installing and where each one belongs. `mbxutil.exe` is the first candidate. The `pde` files may not be needed.
 - Describe each installable file in the manifest with a destination and a row, like the current components.
 - Decide how to trust files that carry no signature, such as JSON and documentation.
-- Consider opening a README or license directly from its row.
 
 ## Give each row a type and a source
 

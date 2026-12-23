@@ -69,12 +69,13 @@ public sealed partial class InstallerForm
             if (e.RowIndex >= 0 && e.ColumnIndex == 4 && _components.Rows[e.RowIndex].Tag is string id)
                 ChooseComponentFolder(id, e.RowIndex);
         };
-        _summary.CellClick += (_, e) => ToggleParts(e.RowIndex);
+        _summary.CellClick += (_, e) => { ToggleParts(e.RowIndex); ReadOther(e.RowIndex); };
         _summary.KeyDown += (_, e) =>
         {
             if (e.KeyCode != Keys.Space || _summary.CurrentRow is not { } row) return;
             e.Handled = true;
             ToggleParts(row.Index);
+            ReadOther(row.Index);
         };
         _components.RowHeightChanged += (_, _) => FitFiles();
         Row(_components);
@@ -563,8 +564,25 @@ public sealed partial class InstallerForm
     private string? ParentOf(string id) => id == Others ? null
         : id.StartsWith(Others, StringComparison.Ordinal) ? Others : _listing.PartOf(id);
 
+    private FileViewer.Entry[] _others = [];
+    private FileViewer? _viewer;
+
+    private void ReadOther(int index)
+    {
+        if (index < 0 || _summary.Rows[index].Tag is not string id || !id.StartsWith(Others + "/", StringComparison.Ordinal)) return;
+        if (_viewer is null || _viewer.IsDisposed)
+        {
+            _viewer = new FileViewer { Icon = Icon };
+            _viewer.Show(this);
+        }
+        _viewer.ShowFiles(_others, id[(Others.Length + 1)..]);
+        _viewer.Activate();
+    }
+
     private void ShowOthers((FolderSource.OtherFile File, DateTime? Installed)[] files)
     {
+        static string NameOf(FolderSource.OtherFile file) => file.Role == "hub" ? file.Name : Path.Combine(file.Role, file.Name);
+        _others = files.Select(item => new FileViewer.Entry(NameOf(item.File), item.File.FullPath)).ToArray();
         if (files.Length == 0) return;
         static string Day(DateTime date) => date.ToString("MMM d, yyyy h:mm tt");
         var parent = _summary.Rows[_summary.Rows.Add("", files.Length == 1 ? "1 file" : $"{files.Length} files", "", "Not installed by MBXDist")];
@@ -572,10 +590,12 @@ public sealed partial class InstallerForm
         parent.Cells[3].Style.ForeColor = SystemColors.GrayText;
         foreach (var (file, installed) in files)
         {
-            var name = file.Role == "hub" ? file.Name : Path.Combine(file.Role, file.Name);
+            var name = NameOf(file);
             var row = _summary.Rows[_summary.Rows.Add(name, Day(file.ModifiedUtc.ToLocalTime()),
                 installed is { } date ? Day(date) : "Not installed", "")];
             row.Tag = Others + "/" + name;
+            row.Cells[0].Style.ForeColor = Shade(Color.RoyalBlue, Color.LightSkyBlue);
+            row.Cells[0].ToolTipText = "Click to read";
             row.Cells[0].Style.Padding = new Padding(28, 7, 4, 7);
         }
         ShowParts(Others, _opened.Contains(Others));
