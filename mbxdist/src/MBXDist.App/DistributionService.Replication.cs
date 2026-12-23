@@ -17,8 +17,8 @@ public sealed partial class DistributionService
     // Tests supply fixture identities without requiring the signing token.
     internal Func<string, string, SourceComponent>? FixtureReader { private get; init; }
 
-    private SourceComponent Read(string id, string path)
-        => FixtureReader?.Invoke(id, path) ?? new ComponentIdentity(_signature, _policy).Read(id, path);
+    private SourceComponent Read(string id, string path, bool strict = false)
+        => FixtureReader?.Invoke(id, path) ?? new ComponentIdentity(_signature, _policy).Read(id, path, strict);
 
     private SourceComponent ReadInstalled(string id, string path)
         => FixtureReader?.Invoke(id, path) ?? new ComponentIdentity(_signature, _policy).ReadInstalled(id, path);
@@ -100,7 +100,13 @@ public sealed partial class DistributionService
         }
     }
 
-    internal void VerifyFolderFiles(FolderSource source) => source.VerifyFile = Read;
+    // Later reads only accept the exact bytes that passed here.
+    internal void VerifyFolderFiles(FolderSource source)
+    {
+        bool strict = source.Layout.Strict;
+        System.Diagnostics.Trace.TraceInformation("Checking folder files. Strict {0}.", strict);
+        source.VerifyFile = (id, path) => Read(id, path, strict);
+    }
 
     public ReplicationPlan PlanReplication(string config, string destination, IReplicationSource source,
         SourceInventory inventory, bool cast, bool go, ComponentFolders? folders = null, bool trueDat = false, bool diffyCat = false)

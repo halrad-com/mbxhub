@@ -35,7 +35,7 @@ Take **`bin\publish\mbxdist.exe`** to the receiver. The script checks the versio
 | Update available | Click **Update**. |
 | Installed version is newer | Check that the source holds the build you want. MBXDist does not replace a newer file. A newer Hub or Shell on the receiving PC blocks the whole update. |
 | Cannot confirm a newer build | The files differ, but neither the versions nor the dates show which is newer. Check both builds. |
-| Could not verify a file | Hub, Shell, Cast, MBXGo and TrueDat must be signed by HALRAD. DiffyCat must be signed or have its hash in `ComponentIdentity.cs`. The four TrueDat helpers need their hashes there. After adding a hash, rebuild MBXDist. |
+| Could not verify a file | Hub, Shell, Cast, MBXGo and TrueDat must be signed by HALRAD. DiffyCat and the TrueDat helpers need no signature or hash unless the receiver's manifest sets `strict`. In that case, add the new hash to `ComponentIdentity.cs` and rebuild MBXDist. |
 | Not in this build | The source has no copy. The installed file stays in place. |
 
 ## Try a pull without changing MusicBee

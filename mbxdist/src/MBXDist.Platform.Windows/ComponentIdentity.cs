@@ -14,7 +14,7 @@ public sealed class ComponentIdentity(ISignatureCheck signature, PinnedThumbprin
             or ("go", "MBXGO", "mbxgo.dll") or ("truedat", "truedat", "truedat.exe")
             or ("diffycat", "diffycat", "diffycat.dll");
 
-    // Unsigned files need a reviewed digest here. A DiffyCat build signed by HALRAD needs none.
+    // Strict sources accept an unsigned file only with a reviewed digest here. A DiffyCat build signed by HALRAD needs none.
     // Never trust a digest supplied by the source.
     private static string[] ApprovedDigests(string id) => id switch
     {
@@ -42,13 +42,15 @@ public sealed class ComponentIdentity(ISignatureCheck signature, PinnedThumbprin
             && Guid.TryParseExact(file.AsSpan(name.Length + 1, 32), "N", out _);
     }
 
-    /// <summary>Read a file that will be installed. It must be signed by HALRAD or match an approved digest.</summary>
-    public SourceComponent Read(string id, string path) => Read(id, path, mustTrust: true);
+    /// <summary>Read a file that will be installed. HALRAD programs must be signed. DiffyCat and the TrueDat
+    /// helpers are taken from the source as they are, unless strict requires an approved build.</summary>
+    public SourceComponent Read(string id, string path, bool strict = false)
+        => ReadFile(id, path, mustTrust: strict || InstallManifest.Default.IsSigned(id));
 
     /// <summary>Read a file already on disk, to compare or replace it. An old copy does not need to be trusted.</summary>
-    public SourceComponent ReadInstalled(string id, string path) => Read(id, path, mustTrust: false);
+    public SourceComponent ReadInstalled(string id, string path) => ReadFile(id, path, mustTrust: false);
 
-    private SourceComponent Read(string id, string path, bool mustTrust)
+    private SourceComponent ReadFile(string id, string path, bool mustTrust)
     {
         string name = SourceComponent.FileNameFor(id);
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)

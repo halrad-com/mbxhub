@@ -87,7 +87,7 @@ Select **TrueDat + 4 helpers** to see **Install TrueDat to**. Pick a detected co
 
 **Default library** appears when several libraries are available and a selected tool still uses the library default. MBXDist suggests the only library already containing tools if there is a single match. Without a detected library the fallback is `Library\truedat` under MusicBee. Choosing a folder leaves MusicBee's active library and Hub settings alone.
 
-For the first installation, click **Install…** at the bottom of the window, check the source and destination paths and choose **Yes**. The button and status stay visible while you scroll. Source, folder and component changes require review. Keep the source separate from every destination. MBXDist checks file sizes and hashes, verifies the expected signer and product identity for signed files and accepts only the specific unsigned DiffyCat and helper binaries whose SHA-256 hashes are included in the client. A DiffyCat build signed by HALRAD needs no hash. New unsigned builds require updated hashes.
+For the first installation, click **Install…** at the bottom of the window, check the source and destination paths and choose **Yes**. The button and status stay visible while you scroll. Source, folder and component changes require review. Keep the source separate from every destination. MBXDist checks file sizes and hashes and verifies the expected signer and product identity for Hub, Shell, Cast, MBXGo and TrueDat. DiffyCat and the four TrueDat helpers can be unsigned. MBXDist takes them from the folder you chose, so use a source that only trusted people can write to. To accept only approved builds of those files, set `strict` in the [receiver’s manifest](#configure-the-receivers-manifest).
 
 Choose **Verify installed files**. If an application holds a file open, close it and choose **Finish update**. Verified staging in `<config>.work` can finish offline. CLI `repair` can restore the recorded build from the cache or a source still offering those exact bytes.
 
@@ -100,6 +100,7 @@ Without this file, the window reads the source folder and also lists its remaini
 | Field | What you can change |
 | --- | --- |
 | `sourceFolder` | The child folder containing the Hub build, normally `publish`. Selecting that child directly also works. |
+| `strict` | Set to `true` to accept DiffyCat and the TrueDat helpers only when their SHA-256 hashes are included in the client. A DiffyCat build signed by HALRAD also passes. Off by default. |
 | `resources[].url` | Relative file location under the resolved Hub folder for Cast and Go, or under the build root for tools. The two Hub files stay together. |
 | `resources[].fallbackUrl` | Optional second location for DiffyCat, relative to the build root. |
 | `resources[].target.path` | Default relative path below the selected Plugins folder or MusicBee library. Keep the filename and place all members of each group together. Explicit folder choices in the window take priority. |

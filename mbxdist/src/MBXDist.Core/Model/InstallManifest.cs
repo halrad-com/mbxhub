@@ -113,7 +113,7 @@ public sealed class InstallManifest
         ? resource : throw new InvalidDataException($"Unknown component role '{id}'.");
 
     public bool SameLayout(InstallManifest other) => ReferenceEquals(this, other) ||
-        SourceFolder == other.SourceFolder && Roles.All(id =>
+        SourceFolder == other.SourceFolder && Strict == other.Strict && Roles.All(id =>
         {
             var left = Resource(id);
             var right = other.Resource(id);
@@ -122,6 +122,8 @@ public sealed class InstallManifest
 
     public string Group(string id) => Resource(id).Group!;
     [JsonIgnore] public string Id => Template.Id;
+    [JsonIgnore] public bool Strict => Template.Strict == true;
+    public bool IsSigned(string id) => Resource(id).Authenticode;
     public string? PartOf(string id) => id == Template.Id ? null : Listing(id).PartOf;
     public string DisplayName(string id) => id == Template.Id ? Template.DisplayName : Listing(id).DisplayName ?? id;
     // An entry without a displayName keeps the built-in name and place.
