@@ -13,6 +13,15 @@ To make them useful:
 - Decide how to trust files that carry no signature, such as JSON and documentation.
 - Consider opening a README or license directly from its row.
 
+## Give each row a type and a source
+
+Treat the manifest as a table with one row per file. The group is already a field that only orders and nests the rows. Two more fields would extend it:
+
+- **Type** says what the file is, such as a plugin, program, tool, data file or document. It could decide how the file is checked and whether it is installed or only listed.
+- **Source** says where that file comes from, such as the build folder, another folder, a sharing Hub or a web address. Rows in one list could then come from different places.
+
+A row without these fields keeps working as it does today.
+
 ## Check for builds online
 
 Let a manifest point to files in another location, including a web address, so MBXDist can check for updates without a build folder or share.
