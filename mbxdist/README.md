@@ -14,7 +14,7 @@ Install the [build prerequisites](#development-and-verification), then run this 
 .\build-mbxdist.cmd
 ```
 
-The file to take to the receiving PC is **`bin\publish\mbxdist.exe`**. The script builds the internal client in Release and checks its version. It leaves your Hub installations, shared builds and public feed alone. The EXE is unsigned. The Hub files it installs must still be signed.
+The file to take to the receiving PC is **`bin\publish\mbxdist.exe`**. The script builds the internal client in Release and checks its version. It leaves your Hub installations, shared builds and public feed alone. The EXE is unsigned. It installs files from your own folder whether they are signed or not. Files from another Hub must be signed.
 
 ## Choose a source
 

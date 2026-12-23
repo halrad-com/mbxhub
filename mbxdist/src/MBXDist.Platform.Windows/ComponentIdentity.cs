@@ -14,10 +14,18 @@ public sealed class ComponentIdentity(ISignatureCheck signature, PinnedThumbprin
             or ("go", "MBXGO", "mbxgo.dll") or ("truedat", "truedat", "truedat.exe")
             or ("diffycat", "diffycat", "diffycat.dll");
 
-    /// <summary>Read a file that will be installed. HALRAD programs must be signed. DiffyCat and the TrueDat
-    /// helpers are taken from the source as they are, unless strict requires every file to be signed.</summary>
+    /// <summary>Read a file that arrives from another PC. HALRAD programs must be signed. Strict requires it of every file.</summary>
     public SourceComponent Read(string id, string path, bool strict = false)
         => ReadFile(id, path, mustTrust: strict || InstallManifest.Default.IsSigned(id));
+
+    /// <summary>Read a file from the user's own folder. It does not need a signature, but one that is present
+    /// on a HALRAD program must be valid.</summary>
+    public SourceComponent ReadFromFolder(string id, string path)
+    {
+        if (InstallManifest.Default.IsSigned(id) && signature.Check(path) is { ThumbprintSha256: not null } found && !pins.IsAcceptable(found))
+            throw new InvalidDataException($"{SourceComponent.FileNameFor(id)} has a signature that is not valid.");
+        return ReadFile(id, path, mustTrust: false);
+    }
 
     /// <summary>Read a file already on disk, to compare or replace it. An old copy does not need to be trusted.</summary>
     public SourceComponent ReadInstalled(string id, string path) => ReadFile(id, path, mustTrust: false);

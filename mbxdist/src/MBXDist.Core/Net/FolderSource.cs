@@ -183,7 +183,7 @@ public sealed class FolderSource : IReplicationSource
             catch (Exception ex) when (VerifyFile is not null &&
                 ex is InvalidDataException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
-                _unavailable[id] = $"Could not verify {SourceComponent.FileNameFor(id)}";
+                _unavailable[id] = ex is InvalidDataException ? ex.Message.TrimEnd('.') : $"Could not read {SourceComponent.FileNameFor(id)}";
                 Trace.TraceWarning("Excluded {0} from the folder offer. {1}", id, ex.Message);
             }
         }

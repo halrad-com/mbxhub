@@ -111,7 +111,7 @@ public sealed partial class InstallerForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 10);
-        MinimumSize = new Size(580, 400);
+        MinimumSize = new Size(780, 400);
         ClientSize = new Size(860, 490);
         var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), AutoScroll = true };
         _inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

@@ -661,7 +661,7 @@ public sealed partial class InstallerForm
             if (!requested) continue;
 
             string result;
-            if (excluded.TryGetValue(id, out var reason)) { result = reason; omitted = true; }
+            if (excluded.TryGetValue(id, out var reason)) { result = reason; omitted |= reason != "Up to date"; }
             else if (offered is null) { result = "Not in this build"; omitted = true; }
             else result = InstallerPresenter.ResultFor(entries);
 

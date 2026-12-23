@@ -35,7 +35,7 @@ Take **`bin\publish\mbxdist.exe`** to the receiver. The script checks the versio
 | Update available | Click **Update**. |
 | Installed version is newer | Check that the source holds the build you want. MBXDist keeps the newer file and updates the others. |
 | Cannot confirm a newer build | The files differ, but neither the versions nor the dates show which is newer. Check both builds. |
-| Could not verify a file | Hub, Shell, Cast, MBXGo and TrueDat must be signed by HALRAD. DiffyCat and the TrueDat helpers need no signature unless the receiver's manifest sets `strict`. |
+| A file is not signed, or its signature is not valid | Files from your own folder need no signature unless the receiver's manifest sets `strict`. A signature that is present on Hub, Shell, Cast, MBXGo or TrueDat must be valid. Files from another Hub must be signed by HALRAD. |
 | Not in this build | The source has no copy. The installed file stays in place. |
 
 ## Try a pull without changing MusicBee

@@ -17,8 +17,15 @@ public sealed partial class DistributionService
     // Tests supply fixture identities without requiring the signing token.
     internal Func<string, string, SourceComponent>? FixtureReader { private get; init; }
 
-    private SourceComponent Read(string id, string path, bool strict = false)
-        => FixtureReader?.Invoke(id, path) ?? new ComponentIdentity(_signature, _policy).Read(id, path, strict);
+    // Files from another Hub must be signed. Files from the user's own folder are taken as they are.
+    private SourceComponent Read(string id, string path, ReplicationState intent) => Read(id, path, intent.Folder is not null, false);
+
+    private SourceComponent Read(string id, string path, bool folder, bool strict)
+    {
+        if (FixtureReader is { } reader) return reader(id, path);
+        var identity = new ComponentIdentity(_signature, _policy);
+        return folder && !strict ? identity.ReadFromFolder(id, path) : identity.Read(id, path, strict);
+    }
 
     private SourceComponent ReadInstalled(string id, string path)
         => FixtureReader?.Invoke(id, path) ?? new ComponentIdentity(_signature, _policy).ReadInstalled(id, path);
@@ -107,7 +114,7 @@ public sealed partial class DistributionService
     {
         bool strict = source.Layout.Strict;
         System.Diagnostics.Trace.TraceInformation("Checking folder files. Strict {0}.", strict);
-        source.VerifyFile = (id, path) => Read(id, path, strict);
+        source.VerifyFile = (id, path) => Read(id, path, folder: true, strict);
     }
 
     public ReplicationPlan PlanReplication(string config, string destination, IReplicationSource source,
@@ -233,7 +240,9 @@ public sealed partial class DistributionService
                     };
                     if (independent && difference is (BuildChange.Older or BuildChange.Different or BuildChange.Conflict))
                     {
-                        excluded![id] = difference == BuildChange.Older ? "Installed version is newer" : "Cannot confirm a newer build";
+                        // The same build can differ only by its signature. Keep the installed copy.
+                        excluded![id] = difference != BuildChange.Older ? "Cannot confirm a newer build"
+                            : installed!.ProductVersion == offered!.ProductVersion ? "Up to date" : "Installed version is newer";
                         continue;
                     }
                     if (difference == BuildChange.Conflict)
@@ -244,7 +253,7 @@ public sealed partial class DistributionService
                         adopting.Add(file);
                     if (File.Exists(path + ".pending"))
                     {
-                        var pending = Read(id, path + ".pending");
+                        var pending = Read(id, path + ".pending", intent);
                         if (independent)
                         {
                             excluded![id] = "Pending file needs attention";
@@ -295,7 +304,7 @@ public sealed partial class DistributionService
         foreach (var file in local.Components.Where(c => c.Id is "hub" or "shell"))
         {
             var path = package.Target(file.Id);
-            if (File.Exists(path + ".pending") || File.Exists(path) && Read(file.Id, path) != file)
+            if (File.Exists(path + ".pending") || File.Exists(path) && Read(file.Id, path, local) != file)
                 throw new VerificationException($"Resolve the changed or pending {file.FileName} before switching channels.");
         }
     }
@@ -311,14 +320,14 @@ public sealed partial class DistributionService
             try
             {
                 var path = package.Target(file.Id);
-                var actual = File.Exists(path) ? Read(file.Id, path) : null;
+                var actual = File.Exists(path) ? Read(file.Id, path, intent) : null;
                 installed = actual?.ProductVersion;
                 if (actual != file) error = actual is null ? "Missing file" : "Installed identity or hash differs";
                 if (File.Exists(path + ".pending"))
-                    error = Read(file.Id, path + ".pending") == file ? "Pending replacement" : "Invalid pending replacement";
+                    error = Read(file.Id, path + ".pending", intent) == file ? "Pending replacement" : "Invalid pending replacement";
                 else if (intent.Pending && actual != file)
                 {
-                    RequireMatch(CachePath(config, file), file);
+                    RequireMatch(CachePath(config, file), file, intent);
                     error = "Verified copy staged for retry";
                 }
             }
@@ -366,9 +375,9 @@ public sealed partial class DistributionService
         return current;
     }
 
-    private void RequireMatch(string path, SourceComponent file)
+    private void RequireMatch(string path, SourceComponent file, ReplicationState intent)
     {
-        if (!File.Exists(path) || Read(file.Id, path) != file)
+        if (!File.Exists(path) || Read(file.Id, path, intent) != file)
             throw new VerificationException($"{file.FileName} does not match the reviewed build.");
     }
 
@@ -419,7 +428,7 @@ public sealed partial class DistributionService
                 ct.ThrowIfCancellationRequested();
                 var path = PathOf(file);
                 var actual = observed[file.Id] = File.Exists(path) ? ReadInstalled(file.Id, path) : null;
-                var waiting = pending[file.Id] = File.Exists(path + ".pending") ? Read(file.Id, path + ".pending") : null;
+                var waiting = pending[file.Id] = File.Exists(path + ".pending") ? Read(file.Id, path + ".pending", intent) : null;
                 if (waiting is not null && (state.Replication?.Pending != true || !state.Replication.Components.Contains(waiting)))
                     throw new VerificationException($"Unexpected pending file for {file.FileName}.");
                 bool unchanged = actual?.Sha256 == intent.Previous[file.Id];
@@ -436,7 +445,7 @@ public sealed partial class DistributionService
                 bool cached = false;
                 if (File.Exists(cache))
                 {
-                    try { RequireMatch(cache, file); cached = true; }
+                    try { RequireMatch(cache, file, intent); cached = true; }
                     catch (Exception ex) when (ex is VerificationException or InvalidDataException)
                     {
                         Log("Warning", $"Ignoring an invalid cached copy of {file.FileName}. Rechecking the exact build.");
@@ -456,7 +465,7 @@ public sealed partial class DistributionService
                             Log("Information", $"Receiving {file.FileName} {file.ProductVersion}");
                             await source.StageAsync(file.Id, inventory.SnapshotId, temp, ct).ConfigureAwait(false);
                         }
-                        RequireMatch(temp, file);
+                        RequireMatch(temp, file, intent);
                         File.Move(temp, cache, overwrite: true);
                     }
                     finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -474,13 +483,13 @@ public sealed partial class DistributionService
             {
                 var path = PathOf(file);
                 if ((File.Exists(path) ? ReadInstalled(file.Id, path) : null) != observed[file.Id]
-                    || (File.Exists(path + ".pending") ? Read(file.Id, path + ".pending") : null) != pending[file.Id])
+                    || (File.Exists(path + ".pending") ? Read(file.Id, path + ".pending", intent) : null) != pending[file.Id])
                     throw new VerificationException($"Destination changed for {file.FileName}. Review again.");
             }
             foreach (var file in intent.Components)
             {
                 CheckDestination(file);
-                if (observed[file.Id] != file) RequireMatch(CachePath(config, file), file);
+                if (observed[file.Id] != file) RequireMatch(CachePath(config, file), file, intent);
             }
             ct.ThrowIfCancellationRequested();
             // Keep the old journal valid if interrupted before saving the new one. An old
@@ -489,10 +498,10 @@ public sealed partial class DistributionService
             {
                 var path = PathOf(previous) + ".pending";
                 if (!File.Exists(path)) continue;
-                RequireMatch(path, previous);
+                RequireMatch(path, previous, state.Replication!);
                 var backup = CachePath(config, previous);
                 FileLock.AtomicReplace(path, backup);
-                RequireMatch(backup, previous);
+                RequireMatch(backup, previous, state.Replication!);
                 pending[previous.Id] = null;
                 Log("Information", $"Retired the previously pending {previous.FileName}.");
             }
@@ -529,7 +538,7 @@ public sealed partial class DistributionService
 
             string? Verify(ResourceEntry resource, string path)
             {
-                RequireMatch(path, byRole[resource.Role!]);
+                RequireMatch(path, byRole[resource.Role!], intent);
                 return null;
             }
 
@@ -544,7 +553,7 @@ public sealed partial class DistributionService
             {
                 foreach (var path in temporary) if (File.Exists(path)) File.Delete(path);
             }
-            foreach (var file in intent.Components) RequireMatch(PathOf(file), file);
+            foreach (var file in intent.Components) RequireMatch(PathOf(file), file, intent);
             var core = intent.Components.Where(f => f.Id is "hub" or "shell").ToList();
             if (core.Count > 0) state.Packages[CoreId] = new PackageState
             {
