@@ -14,33 +14,49 @@ To make them useful:
 
 ## Show what is new
 
-After an update, each updated row gets a **What's new** link. MBXDist opens text that already exists and never writes or stores release notes.
+Three levels, from short to complete:
 
-| Row | Opens | Needed first |
+1. **A blurb in the main window.** One or two sentences about the build on offer, under the header. It shows before and after the update.
+2. **The full page.** A **What's new** link beside the blurb opens the changes in the current version.
+3. **The files.** Changelogs, READMEs and the rest stay under **Other files**, where they can be read today.
+
+### The blurb
+
+- It is written once for each build, when the build is published, and stored in the manifest with the version and its name.
+- It is plain text with a length limit, so the window keeps its size.
+- A folder without a manifest shows no blurb. MBXDist does not make one up from a changelog.
+
+### The full page
+
+| Part | Opens | Needed first |
 | --- | --- | --- |
 | MBXHub, including Shell and Cast | `/changelog` on the running Hub, in the browser | Nothing. The page exists. |
 | MBXGo | `CHANGELOG-mbxgo.md` from the build folder, in the file window | Nothing. The file is in the build. |
 | TrueDat | `CHANGELOG.md` from its build folder, in the file window | Publishing copies the file beside `truedat.exe`. |
-| DiffyCat | Nothing, so no link | A changelog, if it gets one. |
-| MBXDist | Its own changelog, from a link in the header | A changelog to write and build in. |
+| MBXDist | Its own changelog, in the file window | A changelog to write and build in. |
 
-The TrueDat helpers get no link.
+DiffyCat and the TrueDat helpers have no changelog, so they get no link.
 
-### How it works
+The Hub's page describes the version that is running, so its link appears after the update. The files can be opened before it.
+
+### The files
+
+The file window shows Markdown as plain text. Show headings, lists, tables and links as formatted text, with a switch back to plain. Do this without a new dependency or a browser control.
+
+### How the Hub link appears
 
 1. The update finishes and MusicBee starts again.
 2. MBXDist finds the updated Hub's port in `%LOCALAPPDATA%\MBXHub\instances.json`, using the entry for the selected Plugins folder. One PC can run several Hubs.
 3. It asks that address for `/system/version` until the Hub answers with the version just installed. It stops after two minutes.
-4. The link appears on the **MBXHub** row. The page lists the newest version first, so it opens in the right place.
+4. The link appears. The page lists the newest version first, so it opens in the right place.
 
-The links stay available later, not only right after an update. They are hidden while an update is running.
+The link stays available later, not only right after an update. It is hidden while an update is running.
 
-### When there is no link
+### When there is no Hub link
 
 - MusicBee is closed, or the Hub does not answer.
 - The Hub reports a different version from the installed file. It still runs the old build until MusicBee restarts.
 - The destination is on another PC. Its Hub is not at a local address, and its port is recorded on that PC.
-- The row has no changelog.
 
 A missing link is never an error and never affects the update.
 
