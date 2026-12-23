@@ -16,15 +16,19 @@ To make them useful:
 
 Three levels, from short to complete:
 
-1. **A blurb in the main window.** One or two sentences about the build on offer, under the header. It shows before and after the update.
-2. **The full page.** A **What's new** link beside the blurb opens the changes in the current version.
+1. **A headline for each group.** MBXHub, TrueDat and DiffyCat each lead with the main news of the build on offer. It shows before and after the update.
+2. **The full page.** A **What's new** link in the headline opens the changes in the current version.
 3. **The files.** Changelogs, READMEs and the rest stay under **Other files**, where they can be read today.
 
-### The blurb
+### The headline
 
-- It is written once for each build, when the build is published, and stored in the manifest with the version and its name.
-- It is plain text with a length limit, so the window keeps its size.
-- A folder without a manifest shows no blurb. MBXDist does not make one up from a changelog.
+- It belongs to the group row, such as **MBXHub**, and spans the width of the list. The files stay as plain rows under it.
+- It has the version and its name in large type, then one or two sentences about the most important change.
+- It stays visible when the group is closed.
+- A file inside a group has no headline of its own. MBXGo news is part of the MBXHub headline, with its own link to its full page.
+- Each group is published separately, so each headline is written when that group is published. It is plain text with a length limit.
+- The manifest stores it with the group. Decide how a build folder without a manifest carries it, for example in a small text file beside each group's program.
+- A group without a headline keeps its normal row. MBXDist does not make one up from a changelog.
 
 ### The full page
 
