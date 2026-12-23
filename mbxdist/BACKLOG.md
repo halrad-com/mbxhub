@@ -27,6 +27,8 @@ A row without these fields keeps working as it does today.
 Let a manifest point to files in another location, including a web address, so MBXDist can check for updates without a build folder or share.
 
 - The window already takes its names and grouping from the loaded manifest. A manifest from another location can use the same rows.
-- Decide where the manifest is hosted and how the client verifies it before trusting its hashes.
-- Define what the manifest says about versions and dates, so newer files are recognized the same way as in a folder.
+- The publishing process owns the manifest. Each publish adds or updates the rows for the files it built, with their version, date, size and hash, then signs the manifest. Nobody edits it by hand.
+- MBXDist is downstream. It checks the manifest's signature, compares the published rows with the installed files and never writes to the manifest.
+- Keep the manifest separate from the client, so a new build does not need a new MBXDist.
+- Decide where the manifest is hosted and whether it keeps earlier versions of a file or only the current one.
 - Keep folder and peer updates working offline. Checking online stays optional.
