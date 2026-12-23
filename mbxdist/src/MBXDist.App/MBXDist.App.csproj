@@ -30,6 +30,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Embedded\releases.json" Condition="'$(MBXDistInternal)' != 'true'" />
+    <EmbeddedResource Include="Assets\mbxhub-512.png" />
     <EmbeddedResource Include="Assets\mbxdist-512.png" />
     <EmbeddedResource Include="Assets\mbxdist.ico" />
   </ItemGroup>

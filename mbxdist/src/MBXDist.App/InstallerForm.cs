@@ -65,6 +65,36 @@ public sealed partial class InstallerForm : Form
         return line;
     }
 
+    // Draw a logo as tall as the title beside it, at any display scale.
+    private static PictureBox Logo(string asset, string name, Label title)
+    {
+        using var stream = typeof(InstallerForm).Assembly.GetManifestResourceStream("MBXDist.App.Assets." + asset)
+            ?? throw new InvalidDataException("embedded brand asset missing");
+        using var decoded = Image.FromStream(stream);
+        var full = new Bitmap(decoded);
+        var logo = new PictureBox { AccessibleName = name, Margin = title.Margin };
+        void Fit()
+        {
+            int height = Math.Max(1, title.PreferredHeight);
+            if (logo.Image?.Height == height) return;
+            var scaled = new Bitmap(height, height);
+            using (var graphics = Graphics.FromImage(scaled))
+            {
+                graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                graphics.DrawImage(full, new Rectangle(0, 0, height, height));
+            }
+            var previous = logo.Image;
+            logo.Image = scaled;
+            logo.Size = scaled.Size;
+            previous?.Dispose();
+        }
+        Fit();
+        title.SizeChanged += (_, _) => Fit();
+        logo.Disposed += (_, _) => { logo.Image?.Dispose(); full.Dispose(); };
+        return logo;
+    }
+
     private void Row(Control item)
     {
         _inputs.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -85,11 +115,8 @@ public sealed partial class InstallerForm : Form
         ClientSize = new Size(860, 490);
         var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), AutoScroll = true };
         _inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        using var stream = typeof(InstallerForm).Assembly.GetManifestResourceStream("MBXDist.App.Assets.mbxdist-512.png")
-            ?? throw new InvalidDataException("embedded brand asset missing");
-        using var image = Image.FromStream(stream);
-        var logo = new PictureBox { Image = new Bitmap(image), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(48, 48), AccessibleName = "MBXDist" };
-        var header = Line(logo, new Label { Text = "MBXHub", AutoSize = true, ForeColor = Color.FromArgb(232, 163, 23), Font = new Font(Font.FontFamily, 20, FontStyle.Bold), Margin = new Padding(8) });
+        var title = new Label { Text = "MBXHub", AutoSize = true, ForeColor = Color.FromArgb(232, 163, 23), Font = new Font(Font.FontFamily, 20, FontStyle.Bold), Margin = new Padding(4, 8, 4, 8) };
+        var header = Line(Logo("mbxhub-512.png", "MBXHub", title), title, Logo("mbxdist-512.png", "MBXDist", title));
         header.BackColor = Color.FromArgb(14, 27, 51);
         header.Padding = new Padding(6);
         header.Dock = DockStyle.Top;
@@ -204,7 +231,7 @@ public sealed partial class InstallerForm : Form
             e.Cancel = true;
             _status.Text = "Wait for the current file operation to finish before closing.";
         };
-        FormClosed += (_, _) => { CancelScan(); CancelReview(); logo.Image?.Dispose(); };
+        FormClosed += (_, _) => { CancelScan(); CancelReview(); };
         Shown += async (_, _) =>
         {
             try
