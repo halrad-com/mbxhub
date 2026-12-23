@@ -34,6 +34,8 @@ Let a manifest point to files in another location, including a web address, so M
   - **Current** is the recommended build.
   - **Preview** is the next build, for people who choose it.
   - **Previous** is a list of earlier builds, filled from the [`publish`](../publish) folder of this repository. It has one folder per version, with a zip bundle for each build.
+- Adding a build to `publish` also writes its manifest rows, in the same step. The rows list the files in that bundle, so a build with fewer files simply has fewer rows.
+- Builds already in `publish` have no manifest rows. They can be added later by reading the existing bundles.
 - When a new build becomes Current, publishing moves the old one to the top of Previous.
 - Choosing a Previous build is a deliberate step back. A normal update keeps a newer installed file, so this choice has to allow older files for that one install.
 - Current replaces today's Stable channel name.
