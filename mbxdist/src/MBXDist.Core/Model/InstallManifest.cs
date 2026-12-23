@@ -142,7 +142,7 @@ public sealed class InstallManifest
         var manifest = new Manifest
         {
             Id = Template.Id, DisplayName = Template.DisplayName,
-            Version = selected.Single(c => c.Id == "hub").Version
+            Version = (selected.FirstOrDefault(c => c.Id == "hub") ?? selected[0]).Version
         };
         foreach (var component in selected)
         {

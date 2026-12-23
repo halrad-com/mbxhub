@@ -28,7 +28,7 @@ Open `mbxdist.exe` and use **Source**. For a first trial, use the [playbook's di
 
 The internal EXE opens in **Internal (Folder)** on first use. **Peer (Local network)** is also available. To use Stable or Preview, use a [client built with the public catalog](PLAYBOOK.md#2-prepare-the-carrier). Opening the window and reviewing sources do not install anything. The window remembers your local source, destination and optional component choices as you select them. Reopen the same config to check for changes, even if you closed the window before installing. A pending installation takes precedence over a saved selection.
 
-**For repeat updates**, open MBXDist. It compares the saved source with every installed component automatically. Identical files are up to date. A higher version or build number is newer. When versions cannot decide, the newer file date does. Installed files keep the date of the build. Click **Update** once to install everything that is newer. **Up to date** means there is nothing to install. Click **Refresh** to check again while the window is open.
+**For repeat updates**, open MBXDist. It compares the saved source with every installed component automatically. Identical files are up to date. A higher version or build number is newer. When versions cannot decide, the newer file date does. Installed files keep the date of the build. Every file is compared, installed and verified on its own, so one file never holds back another. Click **Update** once to install everything that is newer. **Up to date** means there is nothing to install. Click **Refresh** to check again while the window is open.
 
 If MusicBee or its Shell is using the files, MBXDist asks before closing them. **Restart now** closes MusicBee and its Shell, finishes the update and opens MusicBee again. **Later** keeps the verified files ready. Click **Finish update** when you want to continue.
 
@@ -66,7 +66,7 @@ Select a Hub for the source, counts and scan time. **Scanned** counts published 
 
 With no saved folder, MBXDist checks the folder containing `mbxdist.exe`, the working folder and then the immediate parent of each. It uses the first build with both Hub files, including builds in a `publish` subfolder. For example, running `S:\2612\mbxdist\mbxdist.exe` can find `S:\2612\publish` automatically. Check **Copy from** before installing. A saved path takes priority, even when its share is offline.
 
-To switch builds, click **Choose source…**. Select the folder you want to **copy from**, either the build root (for example `\\build-pc\builds\current`) or its `publish` subfolder. MBXDist looks for `mb_MBXHub.dll` and `MBXHub.exe` together. It checks the selected directory first and only looks one level down in `publish` if neither core file or its pending replacement is present. The window shows the resolved source. A local directory works too. You do not need a running Hub, a mapped drive, a release feed or a manifest in the build folder. The two files must have identical full product version stamps, including build metadata.
+To switch builds, click **Choose source…**. Select the folder you want to **copy from**, either the build root (for example `\\build-pc\builds\current`) or its `publish` subfolder. MBXDist looks for `mb_MBXHub.dll` and `MBXHub.exe` together. It checks the selected directory first and only looks one level down in `publish` if neither core file or its pending replacement is present. The window shows the resolved source. A local directory works too. You do not need a running Hub, a mapped drive, a release feed or a manifest in the build folder. If one is missing, the other can still be updated.
 
 Folder builds can also offer **TrueDat + 4 helpers** and **DiffyCat**. MBXDist checks `truedat` beside `publish` for TrueDat, Essentia, FFmpeg, FFprobe, fpcalc and DiffyCat. It can also find `diffycat\diffycat.exe` beside `publish`. If both copies exist, MBXDist warns you and prefers the standalone `diffycat` output. Peer sources only offer the Hub plugin, Shell, Cast and Go.
 
@@ -100,7 +100,7 @@ Without this file, the window reads the source folder and also lists its remaini
 | Field | What you can change |
 | --- | --- |
 | `sourceFolder` | The child folder containing the Hub build, normally `publish`. Selecting that child directly also works. |
-| `strict` | Set to `true` to accept only files signed by HALRAD. Unsigned DiffyCat and TrueDat helper files are then refused. One refused helper holds back all of TrueDat. Off by default. |
+| `strict` | Set to `true` to accept only files signed by HALRAD. Unsigned DiffyCat and TrueDat helper files are then refused. Off by default. |
 | `resources[].url` | Relative file location under the resolved Hub folder for Cast and Go, or under the build root for tools. The two Hub files stay together. |
 | `resources[].fallbackUrl` | Optional second location for DiffyCat, relative to the build root. |
 | `resources[].target.path` | Default relative path below the selected Plugins folder or MusicBee library. Keep the filename and place all members of each group together. Explicit folder choices in the window take priority. |

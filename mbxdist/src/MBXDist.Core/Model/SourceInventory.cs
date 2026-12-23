@@ -38,10 +38,13 @@ public sealed record SourceInventory(string HubId, string Name, string SnapshotI
     public void Validate() => ValidateAgainst(SourceComponent.Ids);
     public void ValidateFolder() => ValidateAgainst(SourceComponent.FolderIds);
 
-    private void ValidateAgainst(IReadOnlyList<string> allowed)
+    /// <summary>Check each file on its own. Any subset is valid, including Hub without Shell.</summary>
+    public void ValidateParts(bool folder) => ValidateAgainst(folder ? SourceComponent.FolderIds : SourceComponent.Ids, parts: true);
+
+    private void ValidateAgainst(IReadOnlyList<string> allowed, bool parts = false)
     {
         if (SchemaVersion != 1 || !IsLabel(HubId) || !IsLabel(Name, 32767) || !IsDigest(SnapshotId)
-            || Components is null || Components.Count < 2 || Components.Count > allowed.Count)
+            || Components is null || Components.Count < (parts ? 0 : 2) || Components.Count > allowed.Count)
             throw new InvalidDataException("Invalid distribution inventory.");
 
         var records = new Dictionary<string, SourceComponent>(StringComparer.Ordinal);
@@ -55,6 +58,7 @@ public sealed record SourceInventory(string HubId, string Name, string SnapshotI
             catch (FormatException ex) { throw new InvalidDataException("Invalid component version.", ex); }
         }
 
+        if (parts) return;
         if (!records.TryGetValue("hub", out var hub) || !records.TryGetValue("shell", out var shell)
             || hub.Version != shell.Version || hub.ProductVersion != shell.ProductVersion)
             throw new InvalidDataException("The source must provide a matching MBXHub plugin and Shell.");

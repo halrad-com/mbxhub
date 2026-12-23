@@ -34,12 +34,14 @@ public sealed partial class DistributionService
         {
             _intent = intent;
             var inventory = new SourceInventory(intent.HubId ?? "folder", intent.Name, intent.SnapshotId, intent.Components);
-            if (intent.Folder is null) inventory.Validate();
-            else inventory.ValidateFolder();
+            inventory.ValidateParts(intent.Folder is not null);
             intent.Folders.Validate();
             if (!Directory.Exists(intent.Destination))
                 throw new DirectoryNotFoundException("The installation folder is no longer available.");
 
+            _entries = new();
+            Plan = null!;
+            if (intent.Components.Count == 0) return; // Nothing to place. Only the target paths are needed.
             var manifest = (intent.Folders.Layout ?? InstallManifest.Default).Bind(intent.Components);
             _entries = manifest.Resources.ToDictionary(r => r.Role!);
             var roots = manifest.Resources.GroupBy(r => r.Target.Root)
@@ -120,18 +122,18 @@ public sealed partial class DistributionService
         var layout = (source as FolderSource)?.Layout ?? folders.Layout ?? InstallManifest.Default;
         folders = folders with { Layout = layout };
         folders.Validate();
-        if (source is FolderSource) inventory.ValidateFolder();
+        if (excluded is not null) inventory.ValidateParts(source is FolderSource);
+        else if (source is FolderSource) inventory.ValidateFolder();
         else inventory.Validate();
-        // The window keeps requested options in its preferences. Record only verified groups in the journal.
+        // The window keeps requested options in its preferences. Record only verified files in the journal.
         if (excluded is not null)
         {
-            if (excluded.ContainsKey("hub")) throw new InvalidDataException("Hub and Shell must be verified together.");
             cast &= !excluded.ContainsKey("cast");
             go &= !excluded.ContainsKey("go");
-            trueDat &= !excluded.ContainsKey("truedat");
-            diffyCat &= !excluded.ContainsKey("diffycat");
+            trueDat &= inventory.Components.Any(c => layout.Group(c.Id) == "truedat" && !excluded.ContainsKey(c.Id));
+            diffyCat &= inventory.Components.Any(c => c.Id == "diffycat" && !excluded.ContainsKey(c.Id));
         }
-        if (trueDat && !inventory.Components.Any(f => f.Id == "truedat") ||
+        else if (trueDat && !inventory.Components.Any(f => f.Id == "truedat") ||
             diffyCat && !inventory.Components.Any(f => f.Id == "diffycat"))
             throw new InvalidDataException("The selected tools are missing from the build.");
         if (!Path.IsPathFullyQualified(destination) || !Directory.Exists(destination))
@@ -146,7 +148,8 @@ public sealed partial class DistributionService
         var saved = state.Replication;
         if (excluded is not null && saved?.Pending == true)
             throw new InvalidOperationException("Finish the pending files before starting a new update.");
-        bool Wanted(string id) => layout.Group(id) switch
+        // Every file is listed, compared, installed and verified on its own. One held file never holds another.
+        bool Wanted(string id) => excluded?.ContainsKey(id) != true && layout.Group(id) switch
         {
             "hub" => true,
             "cast" => cast,
@@ -161,19 +164,19 @@ public sealed partial class DistributionService
         { Folders = folders, TrueDat = trueDat, DiffyCat = diffyCat };
         if (excluded is not null)
         {
-            // Check independent destinations before admitting each optional group into the operation.
+            // Check each destination before admitting the file into the operation.
             var core = chosen.Where(c => layout.Group(c.Id) == "hub").ToList();
-            foreach (var group in chosen.GroupBy(c => layout.Group(c.Id)).Where(g => g.Key != "hub"))
+            foreach (var file in chosen.Except(core))
             {
-                var probe = intent with { Components = [.. core, .. group] };
+                var probe = intent with { Components = [.. core, file] };
                 try { CheckOwnership(state, probe, new ReplicationPackage(probe)); }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
                 {
-                    excluded[group.Key] = "Check destination in Settings";
-                    System.Diagnostics.Trace.TraceWarning("Cannot update {0}. {1}", group.Key, ex.Message);
+                    excluded[file.Id] = "Check destination in Settings";
+                    System.Diagnostics.Trace.TraceWarning("Cannot update {0}. {1}", file.Id, ex.Message);
                 }
             }
-            if (chosen.Any(c => excluded.ContainsKey(layout.Group(c.Id))))
+            if (chosen.Any(c => excluded.ContainsKey(c.Id)))
                 return PlanReplication(config, destination, source, inventory, cast, go, folders, trueDat, diffyCat, excluded);
         }
         var package = new ReplicationPackage(intent);
@@ -182,21 +185,6 @@ public sealed partial class DistributionService
         var warnings = new List<string>();
         var adopting = new List<string>();
         string? blocker = null;
-        bool bringHelpers = false;
-        var readAhead = new Dictionary<string, SourceComponent>();
-        bool AnyHelperNewer() => chosen.Where(c => SourceComponent.HelperIds.Contains(c.Id)).Any(helper =>
-        {
-            try
-            {
-                var target = package.Target(helper.Id);
-                if (!File.Exists(target)) return true;
-                var current = readAhead[helper.Id] = ReadInstalled(helper.Id, target);
-                return BuildComparison.Compare(current, helper, File.GetLastWriteTimeUtc(target),
-                    source.ModifiedUtc(helper.Id)) == BuildChange.Newer;
-            }
-            // The comparison below reads the file again and reports the problem on its row.
-            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return false; }
-        });
         // The Hub plugin is only in use while MusicBee runs. The restart prompt closes MusicBee, the Shell and MBXGO.
         bool musicBeeRunning = FileLock.IsLocked(package.Target("hub")) || FileLock.IsLocked(package.Target("shell"));
         bool changed = saved is null || saved.HubId != hubId || saved.Folder != folder
@@ -212,7 +200,7 @@ public sealed partial class DistributionService
         foreach (var id in SourceComponent.Ids.Concat(chosen.Select(file => file.Id)).Distinct())
         {
             var group = layout.Group(id);
-            bool optional = excluded is not null && group != "hub";
+            bool independent = excluded is not null;
             var offered = inventory.Components.SingleOrDefault(x => x.Id == id);
             var selected = Wanted(id) && offered is not null;
             var file = SourceComponent.FileNameFor(id);
@@ -223,19 +211,13 @@ public sealed partial class DistributionService
             try
             {
                 var path = package.Target(id);
-                var installed = readAhead.GetValueOrDefault(id) ?? (File.Exists(path) ? ReadInstalled(id, path) : null);
+                var installed = File.Exists(path) ? ReadInstalled(id, path) : null;
                 localLabel = installed?.ProductVersion ?? "Absent";
                 if (selected)
                 {
                     before[id] = installed?.Sha256;
                     var difference = BuildComparison.Compare(installed, offered,
                         installed is null ? null : File.GetLastWriteTimeUtc(path), source.ModifiedUtc(id));
-                    // TrueDat and its four helpers are updated as one set. When any of them is new,
-                    // take the source's set, so a different helper version cannot block the others.
-                    if (id == "truedat") bringHelpers = difference is BuildChange.Newer or BuildChange.Absent
-                        || difference == BuildChange.Identical && AnyHelperNewer();
-                    else if (bringHelpers && SourceComponent.HelperIds.Contains(id)
-                        && difference is BuildChange.Older or BuildChange.Different or BuildChange.Conflict) difference = BuildChange.Newer;
                     System.Diagnostics.Trace.TraceInformation("Compared {0}. Installed {1:o}. Source {2:o}. {3}.", file,
                         installed is null ? null : File.GetLastWriteTimeUtc(path), source.ModifiedUtc(id), difference);
                     if (id == "diffycat" && difference != BuildChange.Identical
@@ -249,9 +231,9 @@ public sealed partial class DistributionService
                         BuildChange.Conflict => "Conflicting build",
                         _ => "Replace"
                     };
-                    if (optional && difference is (BuildChange.Older or BuildChange.Different or BuildChange.Conflict))
+                    if (independent && difference is (BuildChange.Older or BuildChange.Different or BuildChange.Conflict))
                     {
-                        excluded![group] = difference == BuildChange.Older ? "Installed version is newer" : "Cannot confirm a newer build";
+                        excluded![id] = difference == BuildChange.Older ? "Installed version is newer" : "Cannot confirm a newer build";
                         continue;
                     }
                     if (difference == BuildChange.Conflict)
@@ -263,9 +245,9 @@ public sealed partial class DistributionService
                     if (File.Exists(path + ".pending"))
                     {
                         var pending = Read(id, path + ".pending");
-                        if (optional)
+                        if (independent)
                         {
-                            excluded![group] = "Pending file needs attention";
+                            excluded![id] = "Pending file needs attention";
                             continue;
                         }
                         if (saved?.Pending != true || !saved.Components.Contains(pending))
@@ -276,10 +258,10 @@ public sealed partial class DistributionService
                         changed = true;
                         if (FileLock.IsLocked(path))
                         {
-                            // Cast and Go in this installation can use the same restart as Hub + Shell.
-                            var restartFrees = (group == "cast" || group == "go" && musicBeeRunning) && string.Equals(Path.TrimEndingDirectorySeparator(
+                            // Files in this Plugins folder are released by the MusicBee and Shell restart.
+                            var restartFrees = (group is "hub" or "cast" || group == "go" && musicBeeRunning) && string.Equals(Path.TrimEndingDirectorySeparator(
                                 intent.FolderFor(id)), root, StringComparison.OrdinalIgnoreCase);
-                            if (optional && !restartFrees) excluded![group] = $"Close the app using {file} and refresh";
+                            if (independent && !restartFrees) excluded![id] = $"Close the app using {file} and refresh";
                             else action += " (locked)";
                         }
                     }
@@ -289,21 +271,21 @@ public sealed partial class DistributionService
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 localLabel = "Unrecognized or in use";
-                if (selected && optional)
+                if (selected && independent)
                 {
-                    excluded![group] = $"Cannot verify installed {file}";
-                    System.Diagnostics.Trace.TraceWarning("Cannot update {0}. {1}", group, ex.Message);
+                    excluded![id] = $"Cannot verify installed {file}";
+                    System.Diagnostics.Trace.TraceWarning("Cannot update {0}. {1}", id, ex.Message);
                 }
                 else if (selected) blocker = $"Cannot safely replace {file}. {ex.Message}";
             }
             items.Add(new(id, localLabel, offered?.ProductVersion ?? "Unavailable", action, selected));
         }
-        // Replan without the entire failed group, including any helpers already compared.
-        if (excluded is not null && chosen.Any(c => excluded.ContainsKey(layout.Group(c.Id))))
+        // Replan without the held files.
+        if (excluded is not null && chosen.Any(c => excluded.ContainsKey(c.Id)))
             return PlanReplication(config, destination, source, inventory, cast, go, folders, trueDat, diffyCat, excluded);
         if (adopting.Count > 0) warnings.Add($"Adopt the existing files at the locations shown? {string.Join(", ", adopting)}");
         if (fingerprint != Fingerprint(config)) throw new IOException("Installation state changed. Review it again.");
-        return new(config, fingerprint, source, intent, items, changed,
+        return new(config, fingerprint, source, intent, items, changed && chosen.Count > 0,
             warnings.Count == 0 ? null : string.Join(Environment.NewLine, warnings), blocker);
     }
 
@@ -364,7 +346,7 @@ public sealed partial class DistributionService
     private static async Task<IReplicationSource> FindRecordedSource(ReplicationState intent, CancellationToken ct)
     {
         if (intent.Folder is not null) return new FolderSource(intent.Folder, intent.Folders.Layout)
-            { IncludeTrueDat = intent.TrueDat, IncludeDiffyCat = intent.DiffyCat };
+            { IncludeTrueDat = intent.TrueDat, IncludeDiffyCat = intent.DiffyCat, AllowPartial = true };
         var hubs = await new HubDiscovery().DiscoverAsync(ct).ConfigureAwait(false);
         var matching = hubs.Where(h => h.HubId == intent.HubId).ToList();
         if (matching.Count != 1 || !matching[0].Advertised || matching[0].Conflict)
@@ -376,8 +358,7 @@ public sealed partial class DistributionService
         bool requireSnapshot, CancellationToken ct)
     {
         var current = await source.ReadInventoryAsync(ct).ConfigureAwait(false);
-        if (source is FolderSource) current.ValidateFolder();
-        else current.Validate();
+        current.ValidateParts(source is FolderSource);
         if ((intent.HubId is not null && current.HubId != intent.HubId)
             || (requireSnapshot && current.SnapshotId != intent.SnapshotId)
             || !intent.Components.All(current.Components.Contains))
@@ -564,12 +545,12 @@ public sealed partial class DistributionService
                 foreach (var path in temporary) if (File.Exists(path)) File.Delete(path);
             }
             foreach (var file in intent.Components) RequireMatch(PathOf(file), file);
-            state.Packages[CoreId] = new PackageState
+            var core = intent.Components.Where(f => f.Id is "hub" or "shell").ToList();
+            if (core.Count > 0) state.Packages[CoreId] = new PackageState
             {
-                Version = intent.Components.Single(f => f.Id == "hub").Version,
+                Version = (core.Find(f => f.Id == "hub") ?? core[0]).Version,
                 InstalledAt = DateTime.UtcNow.ToString("o"),
-                Resources = intent.Components.Where(f => f.Id is "hub" or "shell")
-                    .Select(f => new ResourceState { Filename = f.FileName, Target = PathOf(f), Sha256 = f.Sha256 }).ToList()
+                Resources = core.Select(f => new ResourceState { Filename = f.FileName, Target = PathOf(f), Sha256 = f.Sha256 }).ToList()
             };
             state.Replication = intent with { Pending = false };
             store.Save(state);

@@ -34,16 +34,14 @@ public sealed class StateStore
                 || !state.TargetRoots.TryGetValue("musicbee-plugins", out var root)
                 || !string.Equals(root, local.Destination, StringComparison.OrdinalIgnoreCase)
                 || !Hash(local.SnapshotId) || local.Previous is null
-                || local.Components is not { Count: >= 2 } || local.Components.Count > roles.Count
+                || local.Components is not { Count: >= 1 } || local.Components.Count > roles.Count
                 || local.Components.Any(c => c is null || !roles.Contains(c.Id)
                     || c.Size <= 0 || !Hash(c.Sha256) || string.IsNullOrWhiteSpace(c.Version)
                     || string.IsNullOrWhiteSpace(c.ProductVersion)
                     || !local.Previous.TryGetValue(c.Id, out var old) || old is not null && !Hash(old))
                 || local.Components.Select(c => c.Id).Distinct().Count() != local.Components.Count
-                || local.TrueDat != local.Components.Any(c => c.Id == "truedat")
-                || local.DiffyCat != local.Components.Any(c => c.Id == "diffycat")
-                || SourceComponent.HelperIds.Any(id => local.Components.Any(c => c.Id == id) != local.TrueDat)
-                || local.Components.All(c => c.Id != "hub") || local.Components.All(c => c.Id != "shell"))
+                || local.TrueDat != local.Components.Any(c => c.Id == "truedat" || SourceComponent.HelperIds.Contains(c.Id))
+                || local.DiffyCat != local.Components.Any(c => c.Id == "diffycat"))
                 throw new InvalidDataException("Invalid replication record.");
         }
         return state;

@@ -19,6 +19,9 @@ public sealed class FolderSource : IReplicationSource
 
     // The installer supplies the receiver's identity check. Other callers keep strict inventory behavior.
     public Func<string, string, SourceComponent>? VerifyFile { get; set; }
+    // Recovery may only need some of the files.
+    public bool AllowPartial { get; init; }
+    private bool Partial => AllowPartial || VerifyFile is not null;
     private readonly Dictionary<string, string> _unavailable = new();
     public IReadOnlyDictionary<string, string> Unavailable => _unavailable;
     private readonly Dictionary<string, DateTime> _modified = new();
@@ -151,15 +154,13 @@ public sealed class FolderSource : IReplicationSource
         {
             ct.ThrowIfCancellationRequested();
             var group = Layout.Group(id);
-            if (group == "diffycat" && !IncludeDiffyCat || group == "truedat" && !IncludeTrueDat
-                || _unavailable.ContainsKey(group)) continue;
+            if (group == "diffycat" && !IncludeDiffyCat || group == "truedat" && !IncludeTrueDat) continue;
             try
             {
                 var path = PathFor(id);
                 if (!File.Exists(path))
                 {
-                    if (VerifyFile is null || group == "hub") continue;
-                    _unavailable[group] = "Missing " + SourceComponent.FileNameFor(id);
+                    if (VerifyFile is not null) _unavailable[id] = "Not in this build";
                     continue;
                 }
 
@@ -179,24 +180,25 @@ public sealed class FolderSource : IReplicationSource
                 await CheckDiffyCatCopiesAsync(path, component, ct).ConfigureAwait(false);
                 components.Add(component);
             }
-            catch (Exception ex) when (VerifyFile is not null && group != "hub" &&
+            catch (Exception ex) when (VerifyFile is not null &&
                 ex is InvalidDataException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
-                _unavailable[group] = $"Could not verify {SourceComponent.FileNameFor(id)}";
-                Trace.TraceWarning("Excluded {0} from the folder offer. {1}", group, ex.Message);
+                _unavailable[id] = $"Could not verify {SourceComponent.FileNameFor(id)}";
+                Trace.TraceWarning("Excluded {0} from the folder offer. {1}", id, ex.Message);
             }
         }
 
-        // Omit the entire group before taking the snapshot, including helpers already read.
-        components.RemoveAll(file => _unavailable.ContainsKey(Layout.Group(file.Id)));
-        if (!components.Any(c => c.Id == "hub") || !components.Any(c => c.Id == "shell"))
+        if (components.Count == 0)
+            throw new InvalidDataException("No files could be read from the source. " + string.Join(". ", _unavailable.Values.Distinct()));
+        if (!Partial && (!components.Any(c => c.Id == "hub") || !components.Any(c => c.Id == "shell")))
             throw new InvalidDataException("The source must contain both mb_MBXHub.dll and MBXHub.exe.");
 
         var idHash = SHA256.HashData(Encoding.UTF8.GetBytes(Root.ToUpperInvariant()));
         var key = "folder-" + Convert.ToHexStringLower(idHash);
         var snapshot = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { key, components }));
         var result = new SourceInventory(key, Root, Convert.ToHexStringLower(snapshot), components.AsReadOnly());
-        result.ValidateFolder();
+        if (Partial) result.ValidateParts(folder: true);
+        else result.ValidateFolder();
         Trace.TraceInformation("Read {0} components from the selected folder.", components.Count);
         return _inventory = result;
     }

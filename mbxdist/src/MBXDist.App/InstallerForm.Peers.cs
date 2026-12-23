@@ -295,8 +295,7 @@ public sealed partial class InstallerForm
             bool optionalTool = id == "truedat" && _trueDat.Enabled && !_trueDat.Checked
                 || id == "diffycat" && _diffyCat.Enabled && !_diffyCat.Checked;
             var from = offered ?? (inventory is null ? "—" : optionalTool ? "Available" : "Unavailable");
-            var group = (_folders.Layout ?? InstallManifest.Default).Group(id);
-            var action = optionalTool ? "Not selected" : excluded?.GetValueOrDefault(group) ?? item?.Action ?? "";
+            var action = optionalTool ? "Not selected" : excluded?.GetValueOrDefault(id) ?? item?.Action ?? "";
             var index = _components.Rows.Add(SourceComponent.FileNameFor(id), found, BuildLabel(from), action, target);
             var row = _components.Rows[index];
             row.Tag = id;
@@ -512,8 +511,8 @@ public sealed partial class InstallerForm
         bool trueDat = !IsPeer && _trueDat.Checked, diffyCat = !IsPeer && _diffyCat.Checked;
         var excluded = source is FolderSource buildSource
             ? new Dictionary<string, string>(buildSource.Unavailable) : new Dictionary<string, string>();
-        if (trueDat && NeedsLibrary("truedat")) excluded.TryAdd("truedat", "Choose a folder in Settings");
-        if (diffyCat && NeedsLibrary("diffycat")) excluded.TryAdd("diffycat", "Choose a folder in Settings");
+        foreach (var id in SourceComponent.FolderIds)
+            if (NeedsLibrary(id) && (id == "diffycat" ? diffyCat : trueDat)) excluded.TryAdd(id, "Choose a folder in Settings");
         _status.Text = "Checking installed files…";
         var error = await Task.Run(() => InstallerPresenter.ValidateDestination(destination), token);
         if (token.IsCancellationRequested) return;
@@ -613,7 +612,6 @@ public sealed partial class InstallerForm
         _summary.Rows.Clear();
         bool omitted = false;
         var parts = new List<(string Parent, string Result)>();
-        var layout = plan.Intent.Folders.Layout ?? InstallManifest.Default;
         // The package comes first. Every parent comes before its parts.
         var ids = (IsPeer ? SourceComponent.Ids : SourceComponent.FolderIds)
             .GroupBy(id => _listing.PartOf(id) ?? id)
@@ -643,12 +641,7 @@ public sealed partial class InstallerForm
             if (!requested) continue;
 
             string result;
-            if (excluded.TryGetValue(layout.Group(id), out var reason))
-            {
-                // A problem with one file holds back the whole group. Name it on its own row and on TrueDat's.
-                result = !helper || reason.Contains(SourceComponent.FileNameFor(id), StringComparison.Ordinal) ? reason : "Waiting for TrueDat";
-                omitted = true;
-            }
+            if (excluded.TryGetValue(id, out var reason)) { result = reason; omitted = true; }
             else if (offered is null) { result = "Not in this build"; omitted = true; }
             else result = InstallerPresenter.ResultFor(entries);
 

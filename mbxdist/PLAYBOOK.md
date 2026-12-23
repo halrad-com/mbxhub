@@ -33,7 +33,7 @@ Take **`bin\publish\mbxdist.exe`** to the receiver. The script checks the versio
 | Result | What to do |
 | --- | --- |
 | Update available | Click **Update**. |
-| Installed version is newer | Check that the source holds the build you want. MBXDist does not replace a newer file. A newer Hub or Shell on the receiving PC blocks the whole update. |
+| Installed version is newer | Check that the source holds the build you want. MBXDist keeps the newer file and updates the others. |
 | Cannot confirm a newer build | The files differ, but neither the versions nor the dates show which is newer. Check both builds. |
 | Could not verify a file | Hub, Shell, Cast, MBXGo and TrueDat must be signed by HALRAD. DiffyCat and the TrueDat helpers need no signature unless the receiver's manifest sets `strict`. |
 | Not in this build | The source has no copy. The installed file stays in place. |
@@ -62,7 +62,7 @@ Use **Choose destination…** to select the printed Plugins folder or the trial 
 4. Scroll the list and confirm the bottom action remains visible. Click **Install…**. Confirm the Hub plugin and Shell share a destination and all four helpers follow TrueDat. Verify the result below. Reopen the same config and expect **Up to date**. If a second copy of a binary exists in a backup folder, click **Refresh**, open the duplicate warning and verify that the intended destination did not change.
 5. Offer a newer signed build from the same source. On reopening, expect **Update**. One click should apply the reviewed upgrade without another confirmation. Replacing a local file, adding an optional component, changing sources or offering an older build must require review or block the change.
 
-**If the core pair is rejected**, compare both files' full `ProductVersion` strings. Matching numeric versions alone are insufficient. The Preview 0.5.5.4 EV4 package, for example, passes validation against its channel hashes but has a `-dirty` suffix on the Shell's source stamp only. Use that package through its channel. For a folder or sharing Hub, use a signed pair with identical full stamps.
+**If the core pair is rejected**, compare both files' full `ProductVersion` strings. Matching numeric versions alone are insufficient. The Preview 0.5.5.4 EV4 package, for example, passes validation against its channel hashes but has a `-dirty` suffix on the Shell's source stamp only. Use that package through its channel. A sharing Hub must offer a signed pair with identical full stamps. A folder does not need a matching pair, because each file is checked on its own.
 
 ### Check an existing TrueDat installation outside the library
 
