@@ -30,5 +30,12 @@ Let a manifest point to files in another location, including a web address, so M
 - The publishing process owns the manifest. Each publish adds or updates the rows for the files it built, with their version, date, size and hash, then signs the manifest. Nobody edits it by hand.
 - MBXDist is downstream. It checks the manifest's signature, compares the published rows with the installed files and never writes to the manifest.
 - Keep the manifest separate from the client, so a new build does not need a new MBXDist.
-- Decide where the manifest is hosted and whether it keeps earlier versions of a file or only the current one.
+- The manifest can hold several versions of a file. What it holds decides what MBXDist can offer:
+  - **Current** is the recommended build.
+  - **Preview** is the next build, for people who choose it.
+  - **Previous** is a list of earlier builds, filled from the build archive that publishing already keeps.
+- When a new build becomes Current, publishing moves the old one to the top of Previous.
+- Choosing a Previous build is a deliberate step back. A normal update keeps a newer installed file, so this choice has to allow older files for that one install.
+- Current replaces today's Stable channel name.
+- Decide where the manifest is hosted, how many Previous builds to list and whether its rows point to single files or to an archived bundle.
 - Keep folder and peer updates working offline. Checking online stays optional.
