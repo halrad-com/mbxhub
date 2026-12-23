@@ -7,7 +7,7 @@ public sealed class Manifest
     public string DisplayName { get; set; } = "";
     // Optional discovery hint on a receiver's loose-file manifest.
     public string? SourceFolder { get; set; }
-    // On a receiver's manifest, true also requires unsigned folder files to be approved builds.
+    // On a receiver's manifest, true refuses every folder file not signed by HALRAD.
     public bool? Strict { get; set; }
     public List<Dependency> Dependencies { get; set; } = new();
     public List<ResourceEntry> Resources { get; set; } = new();
