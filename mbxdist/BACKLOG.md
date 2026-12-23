@@ -12,6 +12,16 @@ To make them useful:
 - Describe each installable file in the manifest with a destination and a row, like the current components.
 - Decide how to trust files that carry no signature, such as JSON and documentation.
 
+## Show what is new
+
+Before an update, show what changed between the installed version and the one offered.
+
+- Add a **What's new** link to each row that has an update. It opens in the window that already shows the other files.
+- Show only the entries newer than the installed version.
+- Take the text from the changelog published with the build. MBXGo already ships one in the build folder. The Hub's is exported as `changelog.html`, so publishing needs to put a readable copy beside the build.
+- Let the manifest name the changelog for each row. A row without one shows no link.
+- MBXDist needs a changelog of its own, so people can see what changed in the updater.
+
 ## Give each row a type and a source
 
 Treat the manifest as a table with one row per file. The group is already a field that only orders and nests the rows. Two more fields would extend it:
