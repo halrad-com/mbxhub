@@ -22,15 +22,31 @@ Each group, such as **MBXHub** or **TrueDat**, tells its news at three levels. T
 | **Summary** | The few changes that matter most, under short headings | Opens under the headline |
 | **Detail** | The full changelog | Opens from a link in the summary |
 
+### Fields
+
+The three levels are data, stored for each version of a group. The download page and MBXDist fill their own layouts from the same fields.
+
+| Field | Level | Example |
+| --- | --- | --- |
+| `name` | Headline | Liner Notes |
+| `version` | Headline | 0.5.5.5 |
+| `build` | Headline | EV4.2 |
+| `date` | Headline | 2026-12-22 |
+| `tagline` | Headline | Newest features, less tested. |
+| `summary` | Summary | A list of headings, each with its items |
+| `detail` | Detail | Where the full changelog is |
+
+Every field is optional. Show the ones that are defined and leave out the rest, with no placeholder text. `build` is shown as written and never interpreted. Start with the next release. Earlier versions keep the notes they have.
+
 ### Rules
 
 - Each level is shorter than the next and says nothing the next one does not. The summary picks from the changelog, and the headline names the release.
 - Write the headline and summary once for each version. The download page and MBXDist show the same copy, so they cannot differ.
 - They belong to the version and stay with it as it moves from Preview to Current to Previous.
 - Keep the summary short. When a new build adds changes, revise the summary for the whole version instead of adding a list for each build. The changelog keeps the history of each build.
-- They are plain text with headings and list items, so each place can use its own style.
+- They are plain text without markup, so each place can use its own style.
 - MBXGo and Cast are part of the MBXHub group and have no headline of their own.
-- A group without a headline keeps its normal row. MBXDist does not make one up from a changelog.
+- A group with none of these fields keeps its normal row. MBXDist does not make one up from a changelog.
 
 ### Where each group's detail comes from
 
@@ -59,7 +75,7 @@ Changelogs, READMEs and the rest can already be read under **Other files**, as p
 
 ### To decide
 
-- How the headline and summary reach MBXDist. The manifest can carry them. A build folder without a manifest needs another way, such as a small text file beside each group's program.
+- The manifest carries the fields. A build folder without a manifest needs another way, such as a small JSON file with the same fields beside each group's program.
 
 ## Give each row a type and a source
 
