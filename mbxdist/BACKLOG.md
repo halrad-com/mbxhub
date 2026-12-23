@@ -14,13 +14,12 @@ To make them useful:
 
 ## Show what is new
 
-Before an update, show what changed between the installed version and the one offered.
+After an update, show a **What's new** link that opens the changelog page of the Hub that was just updated.
 
-- Add a **What's new** link to each row that has an update. It opens in the window that already shows the other files.
-- Show only the entries newer than the installed version.
-- Take the text from the changelog published with the build. MBXGo already ships one in the build folder. The Hub's is exported as `changelog.html`, so publishing needs to put a readable copy beside the build.
-- Let the manifest name the changelog for each row. A row without one shows no link.
-- MBXDist needs a changelog of its own, so people can see what changed in the updater.
+- The page is `/changelog` on the running Hub, so it always matches the installed version and works offline.
+- The Hub records its port for each installation in `%LOCALAPPDATA%\MBXHub\instances.json`. Match the entry to the selected Plugins folder, because one PC can run several Hubs.
+- Show the link only when that Hub answers. After an update that means MusicBee has started again.
+- TrueDat, DiffyCat and MBXDist are not covered by that page. They need another place for their changes.
 
 ## Give each row a type and a source
 
