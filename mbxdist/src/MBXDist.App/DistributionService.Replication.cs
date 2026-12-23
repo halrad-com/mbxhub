@@ -182,7 +182,21 @@ public sealed partial class DistributionService
         var warnings = new List<string>();
         var adopting = new List<string>();
         string? blocker = null;
-        bool mainToolNewer = false;
+        bool bringHelpers = false;
+        var readAhead = new Dictionary<string, SourceComponent>();
+        bool AnyHelperNewer() => chosen.Where(c => SourceComponent.HelperIds.Contains(c.Id)).Any(helper =>
+        {
+            try
+            {
+                var target = package.Target(helper.Id);
+                if (!File.Exists(target)) return true;
+                var current = readAhead[helper.Id] = ReadInstalled(helper.Id, target);
+                return BuildComparison.Compare(current, helper, File.GetLastWriteTimeUtc(target),
+                    source.ModifiedUtc(helper.Id)) == BuildChange.Newer;
+            }
+            // The comparison below reads the file again and reports the problem on its row.
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return false; }
+        });
         // The Hub plugin is only in use while MusicBee runs. The restart prompt closes MusicBee, the Shell and MBXGO.
         bool musicBeeRunning = FileLock.IsLocked(package.Target("hub")) || FileLock.IsLocked(package.Target("shell"));
         bool changed = saved is null || saved.HubId != hubId || saved.Folder != folder
@@ -209,16 +223,18 @@ public sealed partial class DistributionService
             try
             {
                 var path = package.Target(id);
-                var installed = File.Exists(path) ? ReadInstalled(id, path) : null;
+                var installed = readAhead.GetValueOrDefault(id) ?? (File.Exists(path) ? ReadInstalled(id, path) : null);
                 localLabel = installed?.ProductVersion ?? "Absent";
                 if (selected)
                 {
                     before[id] = installed?.Sha256;
                     var difference = BuildComparison.Compare(installed, offered,
                         installed is null ? null : File.GetLastWriteTimeUtc(path), source.ModifiedUtc(id));
-                    // TrueDat runs with the four helpers it was built with. A newer TrueDat brings its own.
-                    if (id == "truedat") mainToolNewer = difference == BuildChange.Newer;
-                    else if (mainToolNewer && SourceComponent.HelperIds.Contains(id)
+                    // TrueDat and its four helpers are updated as one set. When any of them is new,
+                    // take the source's set, so a different helper version cannot block the others.
+                    if (id == "truedat") bringHelpers = difference is BuildChange.Newer or BuildChange.Absent
+                        || difference == BuildChange.Identical && AnyHelperNewer();
+                    else if (bringHelpers && SourceComponent.HelperIds.Contains(id)
                         && difference is BuildChange.Older or BuildChange.Different or BuildChange.Conflict) difference = BuildChange.Newer;
                     System.Diagnostics.Trace.TraceInformation("Compared {0}. Installed {1:o}. Source {2:o}. {3}.", file,
                         installed is null ? null : File.GetLastWriteTimeUtc(path), source.ModifiedUtc(id), difference);
