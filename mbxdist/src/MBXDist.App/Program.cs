@@ -34,6 +34,7 @@ internal static class Program
             if (args.Length == 0 || options.Verb is "gui" or "ux")
             {
                 ApplicationConfiguration.Initialize();
+                Application.SetColorMode(SystemColorMode.System); // Follow the Windows light or dark app theme.
                 Application.Run(new InstallerForm(releases, new DistributionService(releases, signature, policy), options));
                 return 0;
             }

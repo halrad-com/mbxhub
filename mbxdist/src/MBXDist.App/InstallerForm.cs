@@ -56,6 +56,7 @@ public sealed partial class InstallerForm : Form
     private CancellationTokenSource? _reviewCancellation;
     private bool _loaded;
 
+    private static Color Shade(Color light, Color dark) => Application.IsDarkModeEnabled ? dark : light;
     private static Label Note(string name) => new() { AutoSize = true, UseMnemonic = false, AccessibleName = name };
     private static FlowLayoutPanel Line(params Control[] controls)
     {
@@ -127,9 +128,20 @@ public sealed partial class InstallerForm : Form
         _trueDatLocation.Controls.Add(_trueDatFolder);
         _trueDatLocation.Controls.Add(_browseTrueDat);
         Row(_trueDatLocation);
-        _copies.LinkColor = Color.DarkRed;
+        _copies.LinkColor = Shade(Color.DarkRed, Color.LightCoral);
         _copies.Dock = DockStyle.Top;
         AddPeerControls();
+        if (Application.IsDarkModeEnabled)
+            foreach (var grid in new[] { _summary, _components })
+            {
+                grid.EnableHeadersVisualStyles = false;
+                grid.ColumnHeadersDefaultCellStyle.BackColor = SystemColors.Control;
+                grid.ColumnHeadersDefaultCellStyle.ForeColor = SystemColors.ControlText;
+                grid.DefaultCellStyle.BackColor = SystemColors.Window;
+                grid.DefaultCellStyle.ForeColor = SystemColors.WindowText;
+                grid.GridColor = SystemColors.ControlDark;
+                foreach (var links in grid.Columns.OfType<DataGridViewLinkColumn>()) links.LinkColor = Color.LightSkyBlue;
+            }
         // Keep the action and its explanation visible when the file grid needs scrolling.
         var footer = new TableLayoutPanel
         {
@@ -241,6 +253,30 @@ public sealed partial class InstallerForm : Form
         _settings.Text = open ? "&Back to updates" : "&Settings";
         _verify.Visible = open && _state.Replication is not null;
         if (open) ShowLibraryPicker();
+        FitWindow();
+    }
+
+    private Size? _fitted;
+
+    // Size the window to what it shows, within the screen. Never shrink a window the user has resized.
+    private void FitWindow()
+    {
+        if (!_loaded || IsDisposed || WindowState != FormWindowState.Normal) return;
+        PerformLayout();
+        int extra;
+        if (_inputs.Visible)
+        {
+            var body = (Panel)_inputs.Parent!;
+            extra = _inputs.Bottom - body.AutoScrollPosition.Y + body.Padding.Bottom - body.ClientSize.Height;
+        }
+        else if (_summary.Rows.Count > 0)
+            extra = _summary.ColumnHeadersHeight + _summary.Rows.GetRowsHeight(DataGridViewElementStates.Visible) + 4 - _summary.Height;
+        else return;
+        if (extra < 0 && _fitted is { } last && Size != last) return;
+        var area = Screen.FromControl(this).WorkingArea;
+        int height = Math.Min(Height + extra, area.Height);
+        SetBounds(Left, Math.Max(area.Top, Math.Min(Top, area.Bottom - height)), Width, height);
+        _fitted = Size;
     }
 
     private static bool SameFolder(string? a, string? b) =>

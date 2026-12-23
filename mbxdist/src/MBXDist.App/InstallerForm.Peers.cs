@@ -295,7 +295,7 @@ public sealed partial class InstallerForm
             row.Tag = id;
             row.Cells[1].ToolTipText = string.Join("\n", copies.Select(c => $"{c.Folder}   {c.Version}"));
             row.Cells[2].ToolTipText = from;
-            if (copies.Count > 1) row.Cells[1].Style.ForeColor = Color.DarkRed;
+            if (copies.Count > 1) row.Cells[1].Style.ForeColor = Shade(Color.DarkRed, Color.LightCoral);
             row.Cells[4].ToolTipText = id is "hub" or "shell" ? "Change the MusicBee folder for Hub and Shell"
                 : SourceComponent.HelperIds.Contains(id) ? "Change the folder for TrueDat and its four helpers"
                 : "Change folder or use the default";
@@ -529,6 +529,7 @@ public sealed partial class InstallerForm
                 ? "Click Update. You’ll be asked before MusicBee and its Shell close."
                 : omitted ? "Only the available changes will be applied. Other files will stay as they are."
                 : direct ? "Updates available." : "Review the changes before installing.");
+        FitWindow();
     }
 
     private bool ShowComparison(SourceInventory inventory, ReplicationPlan plan, Dictionary<string, string> excluded)
@@ -567,8 +568,9 @@ public sealed partial class InstallerForm
             var row = _summary.Rows[index];
             row.Cells[1].ToolTipText = offered ?? "";
             row.Cells[2].ToolTipText = installed is null ? target : $"{target}\n{installed}";
-            row.Cells[3].Style.ForeColor = result == "Up to date" ? Color.DarkGreen
-                : result is "Update available" or "Ready to install" ? Color.RoyalBlue : Color.SaddleBrown;
+            row.Cells[3].Style.ForeColor = result == "Up to date" ? Shade(Color.DarkGreen, Color.LightGreen)
+                : result is "Update available" or "Ready to install" ? Shade(Color.RoyalBlue, Color.LightSkyBlue)
+                : Shade(Color.SaddleBrown, Color.SandyBrown);
         }
         _summary.ClearSelection();
         return omitted;
