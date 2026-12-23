@@ -266,6 +266,7 @@ public sealed partial class InstallerForm : Form
         int extra;
         if (_inputs.Visible)
         {
+            FitFiles();
             var body = (Panel)_inputs.Parent!;
             extra = _inputs.Bottom - body.AutoScrollPosition.Y + body.Padding.Bottom - body.ClientSize.Height;
         }

@@ -69,6 +69,7 @@ public sealed partial class InstallerForm
             if (e.RowIndex >= 0 && e.ColumnIndex == 4 && _components.Rows[e.RowIndex].Tag is string id)
                 ChooseComponentFolder(id, e.RowIndex);
         };
+        _components.RowHeightChanged += (_, _) => FitFiles();
         Row(_components);
         _scanAgain.Click += async (_, _) => await ScanAsync();
         _browseSource.Click += async (_, _) =>
@@ -144,7 +145,6 @@ public sealed partial class InstallerForm
         ShowLibraryPicker();
         _browseSource.Visible = _choices.Visible = _components.Visible = local;
         _browseSource.Text = IsPeer ? "Use a source &folder…" : "Choose &source…";
-        _components.Height = Math.Max(201, _components.ColumnHeadersHeight + (IsPeer ? 4 : 6) * (2 * Font.Height + 9) + 8);
         _apply.Visible = _sources.SelectedItem is not null;
         if (_sources.SelectedItem is null) ShowSettings(true);
         if (IsPeer && !_hubs.IsHandleCreated) _ = _hubs.Handle;
@@ -301,7 +301,12 @@ public sealed partial class InstallerForm
                 : "Change folder or use the default";
         }
         _components.ClearSelection();
+        FitFiles();
     }
+
+    // Show every file without a scroll bar inside the list.
+    private void FitFiles() => _components.Height = _components.ColumnHeadersHeight
+        + _components.Rows.GetRowsHeight(DataGridViewElementStates.Visible) + 4;
 
     private async Task BrowseComponentFolderAsync(string id)
     {
