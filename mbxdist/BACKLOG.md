@@ -32,12 +32,12 @@ Let a manifest point to files in another location, including a web address, so M
 - Keep the manifest separate from the client, so a new build does not need a new MBXDist.
 - The manifest can hold several versions of a file. What it holds decides what MBXDist can offer:
   - **Current** is the recommended build, from `mbxhub.com/downloads/rc/`.
-  - **Preview** is the next build, for people who choose it, from `mbxhub.com/downloads/preview/`.
+  - **Preview** is always the latest build, for people who choose it, from `mbxhub.com/downloads/preview/`.
   - **Previous** is a list of earlier builds, filled from the [`publish`](../publish) folder of this repository. It has one folder per version, with a zip bundle for each build.
 - Adding a build to `publish` also writes its manifest rows, in the same step. The rows list the files in that bundle, so a build with fewer files simply has fewer rows.
 - Builds already in `publish` have no manifest rows. They can be added later by reading the existing bundles.
 - When a new build becomes Current, publishing moves the old one to the top of Previous.
-- Promoting a build to Current or Preview updates that channel's manifest rows, in the same step.
+- Publishing a new build updates the Preview rows. Promoting a build to Current updates the Current rows. Each happens in the same step as the file copy.
 - The channel downloads keep the same file name while their contents change. Prefer rows that point to the bundle with the build number in its name, so a row's hash always matches its file.
 - Choosing a Previous build is a deliberate step back. A normal update keeps a newer installed file, so this choice has to allow older files for that one install.
 - Current replaces today's Stable channel name.
