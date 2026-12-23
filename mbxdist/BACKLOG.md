@@ -33,9 +33,10 @@ Let a manifest point to files in another location, including a web address, so M
 - The manifest can hold several versions of a file. What it holds decides what MBXDist can offer:
   - **Current** is the recommended build.
   - **Preview** is the next build, for people who choose it.
-  - **Previous** is a list of earlier builds, filled from the build archive that publishing already keeps.
+  - **Previous** is a list of earlier builds, filled from the [`publish`](../publish) folder of this repository. It has one folder per version, with a zip bundle for each build.
 - When a new build becomes Current, publishing moves the old one to the top of Previous.
 - Choosing a Previous build is a deliberate step back. A normal update keeps a newer installed file, so this choice has to allow older files for that one install.
 - Current replaces today's Stable channel name.
-- Decide where the manifest is hosted, how many Previous builds to list and whether its rows point to single files or to an archived bundle.
+- The published builds are zip bundles, so a row needs the bundle's address and the name of the file inside it. MBXDist downloads the bundle once, checks it and takes out the files it needs.
+- Decide where the manifest is hosted and how many Previous builds to list.
 - Keep folder and peer updates working offline. Checking online stays optional.
