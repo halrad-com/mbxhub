@@ -14,21 +14,31 @@ To make them useful:
 
 ## Show what is new
 
-Three levels, from short to complete:
+Use the release notes that already lead the [download page](https://mbxhub.com/download.html). Three levels, from short to complete:
 
-1. **A headline for each group.** MBXHub, TrueDat and DiffyCat each lead with the main news of the build on offer. It shows before and after the update.
+1. **A headline for each group.** MBXHub, TrueDat and DiffyCat each lead with the name of the build on offer and its notes, the same as the top of the download page. It shows before and after the update.
 2. **The full page.** A **What's new** link in the headline opens the changes in the current version.
 3. **The files.** Changelogs, READMEs and the rest stay under **Other files**, where they can be read today.
 
 ### The headline
 
-- It belongs to the group row, such as **MBXHub**, and spans the width of the list. The files stay as plain rows under it.
-- It has the version and its name in large type, then one or two sentences about the most important change.
-- It stays visible when the group is closed.
-- A file inside a group has no headline of its own. MBXGo news is part of the MBXHub headline, with its own link to its full page.
-- Each group is published separately, so each headline is written when that group is published. It is plain text with a length limit.
-- The manifest stores it with the group. Decide how a build folder without a manifest carries it, for example in a small text file beside each group's program.
-- A group without a headline keeps its normal row. MBXDist does not make one up from a changelog.
+The top of the download page has a block for each release. The headline is the same block:
+
+| On the download page | In MBXDist |
+| --- | --- |
+| Release name, build and date | Large type on the group row, always visible |
+| One line about the release, such as "Newest features, less tested." | Under the name, always visible |
+| The list of changes, under short headings | Opens and closes under the headline |
+| Links to the full changelog | **What's new** |
+
+- Write the notes once for each release. The download page and MBXDist both read that one copy, so they cannot differ.
+- The notes belong to the version. They stay with it when it moves from Preview to Current to Previous.
+- The notes are plain text with headings and list items, not a web page, so both places can show them in their own style.
+- The headline belongs to the group row, such as **MBXHub**, and stays visible when the group is closed. The files stay as plain rows under it.
+- MBXGo notes are part of the MBXHub notes, under their own heading, as on the page.
+- TrueDat and DiffyCat are published separately and need notes of their own. The page only has a description of TrueDat today.
+- The manifest carries the notes with the group. Decide how a build folder without a manifest carries them, for example in a small text file beside each group's program.
+- A group without notes keeps its normal row. MBXDist does not make them up from a changelog.
 
 ### The full page
 
