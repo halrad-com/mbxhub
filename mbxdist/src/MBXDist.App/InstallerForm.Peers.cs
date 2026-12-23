@@ -69,6 +69,13 @@ public sealed partial class InstallerForm
             if (e.RowIndex >= 0 && e.ColumnIndex == 4 && _components.Rows[e.RowIndex].Tag is string id)
                 ChooseComponentFolder(id, e.RowIndex);
         };
+        _summary.CellClick += (_, e) => ToggleParts(e.RowIndex);
+        _summary.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Space || _summary.CurrentRow is not { } row) return;
+            e.Handled = true;
+            ToggleParts(row.Index);
+        };
         _components.RowHeightChanged += (_, _) => FitFiles();
         Row(_components);
         _scanAgain.Click += async (_, _) => await ScanAsync();
@@ -402,6 +409,7 @@ public sealed partial class InstallerForm
         {
             var layout = await Task.Run(() => InstallManifest.Load(_config), token);
             if (token.IsCancellationRequested) return;
+            _listing = layout;
             if (!layout.SameLayout(_folders.Layout ?? InstallManifest.Default))
             {
                 _folders = _folders with { Layout = layout };
@@ -518,7 +526,17 @@ public sealed partial class InstallerForm
             folders, trueDat, diffyCat, excluded), token);
         if (token.IsCancellationRequested || !_presenter.CurrentReview(revision)) return;
         ShowFiles(inventory, plan, excluded);
+        // Without a receiver's manifest, list everything found in the folder.
+        var targets = new[] { "hub", "truedat", "diffycat" }.ToDictionary(id => id, id => NeedsLibrary(id) ? null : TargetLabel(id));
+        var others = source is FolderSource folderSource && ReferenceEquals(_listing, InstallManifest.Default)
+            ? await Task.Run(() => folderSource.OtherFiles().Select(file =>
+            {
+                var target = targets[file.Role] is { } root ? new FileInfo(Path.Combine(root, file.Name)) : null;
+                return (File: file, Installed: target is { Exists: true } ? target.LastWriteTime : (DateTime?)null);
+            }).ToArray(), token) : [];
+        if (token.IsCancellationRequested || !_presenter.CurrentReview(revision)) return;
         var omitted = ShowComparison(inventory, plan, excluded);
+        ShowOthers(others);
         var changes = plan.Items.Where(item => item.Selected && item.Action != "Up to date").ToArray();
         var uncertain = changes.Any(item => item.Action.StartsWith("Downgrade", StringComparison.Ordinal)
             || item.Action.StartsWith("Replace", StringComparison.Ordinal));
@@ -537,45 +555,144 @@ public sealed partial class InstallerForm
         FitWindow();
     }
 
+    private readonly HashSet<string> _opened = new(); // Opened by the user.
+    private readonly HashSet<string> _open = new();   // Open now, including any that need attention.
+
+    private InstallManifest _listing = InstallManifest.Default; // Names and nests the rows.
+
+    private const string Others = "other files";
+    private string? ParentOf(string id) => id == Others ? null
+        : id.StartsWith(Others, StringComparison.Ordinal) ? Others : _listing.PartOf(id);
+
+    private void ShowOthers((FolderSource.OtherFile File, DateTime? Installed)[] files)
+    {
+        if (files.Length == 0) return;
+        static string Day(DateTime date) => date.ToString("MMM d, yyyy h:mm tt");
+        var parent = _summary.Rows[_summary.Rows.Add("", files.Length == 1 ? "1 file" : $"{files.Length} files", "", "Not installed by MBXDist")];
+        parent.Tag = Others;
+        parent.Cells[3].Style.ForeColor = SystemColors.GrayText;
+        foreach (var (file, installed) in files)
+        {
+            var name = file.Role == "hub" ? file.Name : Path.Combine(file.Role, file.Name);
+            var row = _summary.Rows[_summary.Rows.Add(name, Day(file.ModifiedUtc.ToLocalTime()),
+                installed is { } date ? Day(date) : "Not installed", "")];
+            row.Tag = Others + "/" + name;
+            row.Cells[0].Style.Padding = new Padding(28, 7, 4, 7);
+        }
+        ShowParts(Others, _opened.Contains(Others));
+        _summary.ClearSelection();
+    }
+
+    private void ShowParts(string parent, bool open)
+    {
+        foreach (DataGridViewRow row in _summary.Rows)
+        {
+            if (row.Tag is not string id) continue;
+            if (id == parent) row.Cells[0].Value = (open ? "▾ " : "▸ ") + (id == Others ? "Other files" : _listing.DisplayName(id));
+            else if (ParentOf(id) == parent) row.Visible = open;
+        }
+        if (open) _open.Add(parent); else _open.Remove(parent);
+    }
+
+    private void ToggleParts(int index)
+    {
+        if (index < 0 || _summary.Rows[index].Tag is not string parent
+            || !_summary.Rows.Cast<DataGridViewRow>().Any(row => row.Tag is string id && ParentOf(id) == parent)) return;
+        bool open = !_open.Contains(parent);
+        if (open) _opened.Add(parent); else _opened.Remove(parent);
+        ShowParts(parent, open);
+        FitWindow();
+    }
+
+    private static Color ResultColor(string result) => result == "Up to date" ? Shade(Color.DarkGreen, Color.LightGreen)
+        : result is "Update available" or "Ready to install" ? Shade(Color.RoyalBlue, Color.LightSkyBlue)
+        : Shade(Color.SaddleBrown, Color.SandyBrown);
+
     private bool ShowComparison(SourceInventory inventory, ReplicationPlan plan, Dictionary<string, string> excluded)
     {
         _summary.Rows.Clear();
         bool omitted = false;
+        var parts = new List<(string Parent, string Result)>();
         var layout = plan.Intent.Folders.Layout ?? InstallManifest.Default;
-        foreach (var id in IsPeer ? SourceComponent.Ids : SourceComponent.FolderIds)
+        // The package comes first. Every parent comes before its parts.
+        var ids = (IsPeer ? SourceComponent.Ids : SourceComponent.FolderIds)
+            .GroupBy(id => _listing.PartOf(id) ?? id)
+            .OrderBy(group => group.Key != _listing.Id)
+            .SelectMany(group => group.OrderBy(id => id != group.Key)).ToArray();
+        DataGridViewRow? bundle = null;
+        if (ids.Any(id => _listing.PartOf(id) == _listing.Id))
         {
-            if (SourceComponent.HelperIds.Contains(id)) continue; // TrueDat's row covers its four helpers.
+            bundle = _summary.Rows[_summary.Rows.Add(_listing.DisplayName(_listing.Id), "", "", "")];
+            bundle.Tag = _listing.Id;
+        }
+        foreach (var id in ids)
+        {
+            bool helper = SourceComponent.HelperIds.Contains(id);
             var requested = id switch
             {
                 "cast" => _cast.Checked, "go" => _go.Checked,
-                "truedat" => _trueDat.Checked, "diffycat" => _diffyCat.Checked, _ => true
+                "truedat" => _trueDat.Checked, "diffycat" => _diffyCat.Checked, _ => !helper || _trueDat.Checked
             };
             var target = TargetLabel(id);
             var copy = _disk.Copies(id).FirstOrDefault(found => SameFolder(found.Folder, target));
             var installed = copy?.Version;
             var offered = inventory.Components.FirstOrDefault(file => file.Id == id)?.ProductVersion;
-            var entries = plan.Items.Where(item => (item.Id == id || id == "truedat" && layout.Group(item.Id) == id) && item.Selected).ToArray();
-            var primary = entries.FirstOrDefault(item => item.Id == id);
+            var entries = plan.Items.Where(item => item.Id == id && item.Selected).ToArray();
+            var primary = entries.FirstOrDefault();
             if (primary is not null) installed = primary.Installed == "Absent" ? null : primary.Installed;
             if (!requested) continue;
 
             string result;
-            if (excluded.TryGetValue(id, out var reason)) { result = reason; omitted = true; }
+            if (excluded.TryGetValue(layout.Group(id), out var reason))
+            {
+                // A problem with one file holds back the whole group. Name it on its own row and on TrueDat's.
+                result = !helper || reason.Contains(SourceComponent.FileNameFor(id), StringComparison.Ordinal) ? reason : "Waiting for TrueDat";
+                omitted = true;
+            }
             else if (offered is null) { result = "Not in this build"; omitted = true; }
             else result = InstallerPresenter.ResultFor(entries);
 
-            string label = InstallerPresenter.ComponentName(id);
-            static string Dated(string text, DateTime? date) => date is { } day ? $"{text}\n{day:MMM d, yyyy h:mm tt}" : text;
+            string label = _listing.DisplayName(id);
+            // The helpers carry no version. Show only their dates.
+            string Dated(string version, DateTime? date)
+            {
+                var text = helper ? "" : BuildLabel(version).Split('+')[0];
+                if (date is { } day) text += (text.Length > 0 ? "\n" : "") + day.ToString("MMM d, yyyy h:mm tt");
+                return text.Length > 0 ? text : "—";
+            }
             int index = _summary.Rows.Add(label,
-                Dated(offered is null ? "—" : BuildLabel(offered).Split('+')[0], plan.Source.ModifiedUtc(id)?.ToLocalTime()),
+                Dated(offered ?? "—", plan.Source.ModifiedUtc(id)?.ToLocalTime()),
                 installed is null ? NeedsLibrary(id) ? "Choose folder" : "Not installed"
-                    : Dated(BuildLabel(installed).Split('+')[0], copy?.Modified), result);
+                    : Dated(installed, copy?.Modified), result);
             var row = _summary.Rows[index];
+            row.Tag = id;
+            if (_listing.PartOf(id) is { } parent)
+            {
+                row.Cells[0].Style.Padding = new Padding(28, 7, 4, 7);
+                parts.Add((parent, result == "Up to date" || result.StartsWith("Update available", StringComparison.Ordinal)
+                    ? result : $"{label}: {result}"));
+            }
+            if (id == "hub" && bundle is not null)
+                foreach (int column in new[] { 1, 2 })
+                    bundle.Cells[column].Value = row.Cells[column].Value?.ToString()?.Split('\n')[0];
             row.Cells[1].ToolTipText = offered ?? "";
             row.Cells[2].ToolTipText = installed is null ? target : $"{target}\n{installed}";
-            row.Cells[3].Style.ForeColor = result == "Up to date" ? Shade(Color.DarkGreen, Color.LightGreen)
-                : result is "Update available" or "Ready to install" ? Shade(Color.RoyalBlue, Color.LightSkyBlue)
-                : Shade(Color.SaddleBrown, Color.SandyBrown);
+            row.Cells[3].Style.ForeColor = ResultColor(result);
+        }
+        // A parent is current only when every part is. Otherwise show an available update first.
+        foreach (var group in parts.GroupBy(part => part.Parent))
+        {
+            var different = group.Select(part => part.Result).Where(result => result != "Up to date").ToArray();
+            var parent = _summary.Rows.Cast<DataGridViewRow>().FirstOrDefault(row => row.Tag as string == group.Key);
+            if (parent is null) continue; // Its parent is not listed, so the part stays visible.
+            if (parent.Cells[3].Value is "" or "Up to date")
+            {
+                var overall = different.FirstOrDefault(result => result.StartsWith("Update available", StringComparison.Ordinal))
+                    ?? different.FirstOrDefault() ?? "Up to date";
+                parent.Cells[3].Value = overall;
+                parent.Cells[3].Style.ForeColor = ResultColor(overall);
+            }
+            ShowParts(group.Key, _opened.Contains(group.Key) || different.Length > 0);
         }
         _summary.ClearSelection();
         return omitted;

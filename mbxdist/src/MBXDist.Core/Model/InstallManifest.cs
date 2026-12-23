@@ -17,6 +17,7 @@ public sealed class InstallManifest
     public static InstallManifest Default { get; } = BuiltIn();
 
     [JsonInclude] internal Manifest Template { get; }
+    private readonly InstallManifest? _builtIn;
     private readonly Dictionary<string, ResourceEntry> _byRole = new(StringComparer.Ordinal);
     [JsonIgnore] public IReadOnlyList<string> Roles { get; }
     [JsonIgnore] public IReadOnlyList<string> PeerRoles { get; }
@@ -63,6 +64,7 @@ public sealed class InstallManifest
             || trusted is not null && (template.Id != trusted.Template.Id || template.Resources.Count != trusted.Roles.Count))
             throw new InvalidDataException("Expected an unversioned MBXHub layout with all component roles.");
         Template = template;
+        _builtIn = trusted;
         FeedValidation.Name(SourceFolder);
         FeedValidation.RelativePath(SourceFolder);
         var groups = new Dictionary<string, string>();
@@ -89,6 +91,9 @@ public sealed class InstallManifest
                 throw new InvalidDataException($"Files in {file.Group} must be installed together.");
             groups[file.Group] = directory;
         }
+        if (_byRole.Keys.Any(id => PartOf(id) is { } parent && parent != template.Id
+            && (!_byRole.ContainsKey(parent) || PartOf(parent) is not null)))
+            throw new InvalidDataException("A component can only be part of this package or of a top-level component.");
         Roles = Array.AsReadOnly(_byRole.Keys.ToArray());
         PeerRoles = Array.AsReadOnly(Roles.Where(IsPlugin).ToArray());
         Helpers = Array.AsReadOnly(Roles.Where(id => Group(id) == "truedat" && id != "truedat").ToArray());
@@ -116,6 +121,12 @@ public sealed class InstallManifest
         });
 
     public string Group(string id) => Resource(id).Group!;
+    [JsonIgnore] public string Id => Template.Id;
+    public string? PartOf(string id) => id == Template.Id ? null : Listing(id).PartOf;
+    public string DisplayName(string id) => id == Template.Id ? Template.DisplayName : Listing(id).DisplayName ?? id;
+    // An entry without a displayName keeps the built-in name and place.
+    private ResourceEntry Listing(string id) => Resource(id).DisplayName is null && _builtIn is not null
+        ? _builtIn.Resource(id) : Resource(id);
     internal bool IsPlugin(string id) => Resource(id).Target.Root == "musicbee-plugins";
 
     public string DefaultFolder(string plugins, string? library, string id)

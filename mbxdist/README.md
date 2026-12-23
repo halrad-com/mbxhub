@@ -78,12 +78,16 @@ Choose **Verify installed files**. If an application holds a file open, close it
 
 Most installations need no extra files. Use the window for one-off folder choices. To reuse a different build layout, copy [mbxhub.manifest.json](src/MBXDist.Core/Embedded/mbxhub.manifest.json) to `<config>.manifest.json` on the receiver. The default location is `%LOCALAPPDATA%\MBXDist\mbxdist-state.json.manifest.json`. For `--config C:\Trial\state.json`, use `C:\Trial\state.json.manifest.json`. Click **Refresh** to review the result.
 
+Without this file, the window reads the source folder and also lists its remaining files under **Other files**. MBXDist does not install those. With this file, its `displayName` and `partOf` values define the rows and their grouping.
+
 | Field | What you can change |
 | --- | --- |
 | `sourceFolder` | The child folder containing the Hub build, normally `publish`. Selecting that child directly also works. |
 | `resources[].url` | Relative file location under the resolved Hub folder for Cast and Go, or under the build root for tools. The two Hub files stay together. |
 | `resources[].fallbackUrl` | Optional second location for DiffyCat, relative to the build root. |
 | `resources[].target.path` | Default relative path below the selected Plugins folder or MusicBee library. Keep the filename and place all members of each group together. Explicit folder choices in the window take priority. |
+| `resources[].displayName` | The name of the component's row. Without it, the row keeps its built-in name and place. |
+| `resources[].partOf` | The row that holds this one: the manifest's `id` or the role of a top-level component. Leave it out for a top-level row. |
 
 Keep the complete list of roles and the original filenames, groups, root names and verification settings. Relative paths cannot leave their root. A local override cannot authorize another executable, relax signature checks or add peer roles. See [the trial example](PLAYBOOK.md#try-a-different-receiver-layout).
 

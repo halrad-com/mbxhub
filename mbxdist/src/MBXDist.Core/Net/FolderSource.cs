@@ -75,6 +75,37 @@ public sealed class FolderSource : IReplicationSource
         return path;
     }
 
+    /// <summary>A file shipped beside the components. MBXDist lists it but never installs it.</summary>
+    public sealed record OtherFile(string Role, string Name, DateTime ModifiedUtc);
+
+    // Name is relative to the folder of Role, whose destination is where the file would belong.
+    public IReadOnlyList<OtherFile> OtherFiles()
+    {
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in Layout.Roles)
+        {
+            var file = Layout.Resource(id);
+            known.Add(Path.GetFullPath(Path.Combine(Base(id), file.Url)));
+            if (file.FallbackUrl is { } other) known.Add(Path.GetFullPath(Path.Combine(Base(id), other)));
+        }
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint
+        };
+        var found = new List<OtherFile>();
+        foreach (var id in new[] { "truedat", "diffycat", "hub" })
+        {
+            var folder = Path.GetDirectoryName(Path.GetFullPath(Path.Combine(Base(id), Layout.Resource(id).Url)))!;
+            if (!Directory.Exists(folder)) continue;
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", options).Take(500))
+                if (known.Add(file.FullName))
+                    found.Add(new OtherFile(id, Path.GetRelativePath(folder, file.FullName), file.LastWriteTimeUtc));
+        }
+        Trace.TraceInformation("Found {0} other files in the selected build.", found.Count);
+        return found.OrderBy(file => file.Role != "hub").ThenBy(file => file.Role).ThenBy(file => file.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
     // Recovery may be offline. Compare both possible DiffyCat locations without probing the share.
     public bool IsSourcePath(string id, string target)
     {

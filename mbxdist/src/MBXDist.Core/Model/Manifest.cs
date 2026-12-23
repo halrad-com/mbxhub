@@ -22,6 +22,9 @@ public sealed class ResourceEntry
     // Only local manifest templates define these. Network offers supply bytes, never roles or paths.
     public string? Role { get; set; }
     public string? Group { get; set; }
+    // How the component is listed. PartOf names the manifest itself or another role, and nests the row under it.
+    public string? DisplayName { get; set; }
+    public string? PartOf { get; set; }
     public string? FallbackUrl { get; set; }
     public string Filename { get; set; } = "";
     public string Url { get; set; } = "";
