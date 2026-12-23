@@ -17,6 +17,11 @@ public sealed class FolderSource : IReplicationSource
     public bool IncludeDiffyCat { get; set; }
     public string? DiffyCatNotice { get; private set; }
 
+    // The installer supplies the receiver's identity check. Other callers keep strict inventory behavior.
+    public Func<string, string, SourceComponent>? VerifyFile { get; set; }
+    private readonly Dictionary<string, string> _unavailable = new();
+    public IReadOnlyDictionary<string, string> Unavailable => _unavailable;
+
     // Availability is just a hint. Do not read optional binaries or require access
     // to a neighboring folder to review a Hub-only installation.
     public bool HasTrueDat => Available("truedat");
@@ -111,25 +116,49 @@ public sealed class FolderSource : IReplicationSource
     {
         _inventory = null;
         DiffyCatNotice = null;
+        _unavailable.Clear();
         var components = new List<SourceComponent>();
         foreach (var id in Layout.Roles)
         {
             ct.ThrowIfCancellationRequested();
             var group = Layout.Group(id);
-            if (group == "diffycat" && !IncludeDiffyCat || group == "truedat" && !IncludeTrueDat) continue;
-            var path = PathFor(id);
-            if (!File.Exists(path)) continue;
-            await using var file = Open(path);
-            if (file.Length is <= 0 or > SourceComponent.MaxBytes)
-                throw new InvalidDataException($"Invalid size for {Path.GetFileName(path)}.");
-            var info = FileVersionInfo.GetVersionInfo(path);
-            var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(file, ct).ConfigureAwait(false));
-            var component = new SourceComponent(id, NumericVersion(info),
-                SourceComponent.ProductVersionFor(id, info.ProductVersion, hash), file.Length, hash);
-            await CheckDiffyCatCopiesAsync(path, component, ct).ConfigureAwait(false);
-            components.Add(component);
+            if (group == "diffycat" && !IncludeDiffyCat || group == "truedat" && !IncludeTrueDat
+                || _unavailable.ContainsKey(group)) continue;
+            try
+            {
+                var path = PathFor(id);
+                if (!File.Exists(path))
+                {
+                    if (VerifyFile is null || group == "hub") continue;
+                    _unavailable[group] = "Missing " + SourceComponent.FileNameFor(id);
+                    continue;
+                }
+
+                SourceComponent component;
+                if (VerifyFile is { } verify) component = verify(id, path);
+                else
+                {
+                    await using var file = Open(path);
+                    if (file.Length is <= 0 or > SourceComponent.MaxBytes)
+                        throw new InvalidDataException($"Invalid size for {Path.GetFileName(path)}.");
+                    var info = FileVersionInfo.GetVersionInfo(path);
+                    var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(file, ct).ConfigureAwait(false));
+                    component = new SourceComponent(id, NumericVersion(info),
+                        SourceComponent.ProductVersionFor(id, info.ProductVersion, hash), file.Length, hash);
+                }
+                await CheckDiffyCatCopiesAsync(path, component, ct).ConfigureAwait(false);
+                components.Add(component);
+            }
+            catch (Exception ex) when (VerifyFile is not null && group != "hub" &&
+                ex is InvalidDataException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                _unavailable[group] = $"Could not verify {SourceComponent.FileNameFor(id)}";
+                Trace.TraceWarning("Excluded {0} from the folder offer. {1}", group, ex.Message);
+            }
         }
 
+        // Omit the entire group before taking the snapshot, including helpers already read.
+        components.RemoveAll(file => _unavailable.ContainsKey(Layout.Group(file.Id)));
         if (!components.Any(c => c.Id == "hub") || !components.Any(c => c.Id == "shell"))
             throw new InvalidDataException("The source must contain both mb_MBXHub.dll and MBXHub.exe.");
 

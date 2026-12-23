@@ -97,8 +97,15 @@ public sealed partial class DistributionService
         }
     }
 
+    internal void VerifyFolderFiles(FolderSource source) => source.VerifyFile = Read;
+
     public ReplicationPlan PlanReplication(string config, string destination, IReplicationSource source,
         SourceInventory inventory, bool cast, bool go, ComponentFolders? folders = null, bool trueDat = false, bool diffyCat = false)
+        => PlanReplication(config, destination, source, inventory, cast, go, folders, trueDat, diffyCat, null);
+
+    internal ReplicationPlan PlanReplication(string config, string destination, IReplicationSource source,
+        SourceInventory inventory, bool cast, bool go, ComponentFolders? folders, bool trueDat, bool diffyCat,
+        Dictionary<string, string>? excluded)
     {
         folders ??= new();
         var layout = (source as FolderSource)?.Layout ?? folders.Layout ?? InstallManifest.Default;
@@ -106,6 +113,15 @@ public sealed partial class DistributionService
         folders.Validate();
         if (source is FolderSource) inventory.ValidateFolder();
         else inventory.Validate();
+        // The window keeps requested options in its preferences. Record only verified groups in the journal.
+        if (excluded is not null)
+        {
+            if (excluded.ContainsKey("hub")) throw new InvalidDataException("Hub and Shell must be verified together.");
+            cast &= !excluded.ContainsKey("cast");
+            go &= !excluded.ContainsKey("go");
+            trueDat &= !excluded.ContainsKey("truedat");
+            diffyCat &= !excluded.ContainsKey("diffycat");
+        }
         if (trueDat && !inventory.Components.Any(f => f.Id == "truedat") ||
             diffyCat && !inventory.Components.Any(f => f.Id == "diffycat"))
             throw new InvalidDataException("The selected tools are missing from the build.");
@@ -119,6 +135,8 @@ public sealed partial class DistributionService
         var fingerprint = Fingerprint(config);
         var state = new StateStore(config).Load();
         var saved = state.Replication;
+        if (excluded is not null && saved?.Pending == true)
+            throw new InvalidOperationException("Finish the pending files before starting a new update.");
         bool Wanted(string id) => layout.Group(id) switch
         {
             "hub" => true,
@@ -132,6 +150,23 @@ public sealed partial class DistributionService
         var before = new Dictionary<string, string?>();
         var intent = new ReplicationState(hubId, folder, inventory.Name, root, cast, go, inventory.SnapshotId, chosen, before, true)
         { Folders = folders, TrueDat = trueDat, DiffyCat = diffyCat };
+        if (excluded is not null)
+        {
+            // Check independent destinations before admitting each optional group into the operation.
+            var core = chosen.Where(c => layout.Group(c.Id) == "hub").ToList();
+            foreach (var group in chosen.GroupBy(c => layout.Group(c.Id)).Where(g => g.Key != "hub"))
+            {
+                var probe = intent with { Components = [.. core, .. group] };
+                try { CheckOwnership(state, probe, new ReplicationPackage(probe)); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    excluded[group.Key] = "Check destination in Settings";
+                    System.Diagnostics.Trace.TraceWarning("Cannot update {0}. {1}", group.Key, ex.Message);
+                }
+            }
+            if (chosen.Any(c => excluded.ContainsKey(layout.Group(c.Id))))
+                return PlanReplication(config, destination, source, inventory, cast, go, folders, trueDat, diffyCat, excluded);
+        }
         var package = new ReplicationPackage(intent);
         CheckOwnership(state, intent, package);
         var items = new List<ReplicationItem>();
@@ -150,6 +185,8 @@ public sealed partial class DistributionService
             warnings.Add("Replace the unfinished operation with this selection and retire its pending copies?");
         foreach (var id in SourceComponent.Ids.Concat(chosen.Select(file => file.Id)).Distinct())
         {
+            var group = layout.Group(id);
+            bool optional = excluded is not null && group != "hub";
             var offered = inventory.Components.SingleOrDefault(x => x.Id == id);
             var selected = Wanted(id) && offered is not null;
             var file = SourceComponent.FileNameFor(id);
@@ -177,6 +214,11 @@ public sealed partial class DistributionService
                         BuildChange.Conflict => "Conflicting build",
                         _ => "Replace"
                     };
+                    if (optional && difference is (BuildChange.Older or BuildChange.Different or BuildChange.Conflict))
+                    {
+                        excluded![group] = difference == BuildChange.Older ? "Installed version is newer" : "Cannot confirm a newer build";
+                        continue;
+                    }
                     if (difference == BuildChange.Conflict)
                         blocker = $"{file} has conflicting build metadata or bytes. Choose another build.";
                     if (difference is BuildChange.Older or BuildChange.Different)
@@ -186,24 +228,42 @@ public sealed partial class DistributionService
                     if (File.Exists(path + ".pending"))
                     {
                         var pending = Read(id, path + ".pending");
+                        if (optional)
+                        {
+                            excluded![group] = "Pending file needs attention";
+                            continue;
+                        }
                         if (saved?.Pending != true || !saved.Components.Contains(pending))
                             blocker = $"An unrecognized pending file exists for {file}. Resolve it first.";
                     }
                     if (difference != BuildChange.Identical)
                     {
                         changed = true;
-                        if (FileLock.IsLocked(path)) action += " (locked)";
+                        if (FileLock.IsLocked(path))
+                        {
+                            if (optional) excluded![group] = group == "cast" ? "Close MusicBee and refresh"
+                                : $"Close the app using {file} and refresh";
+                            else action += " (locked)";
+                        }
                     }
                     if (saved?.Components.Contains(offered!) != true) changed = true;
                 }
             }
-            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 localLabel = "Unrecognized or in use";
-                if (selected) blocker = $"Cannot safely replace {file}. {ex.Message}";
+                if (selected && optional)
+                {
+                    excluded![group] = $"Cannot verify installed {file}";
+                    System.Diagnostics.Trace.TraceWarning("Cannot update {0}. {1}", group, ex.Message);
+                }
+                else if (selected) blocker = $"Cannot safely replace {file}. {ex.Message}";
             }
             items.Add(new(id, localLabel, offered?.ProductVersion ?? "Unavailable", action, selected));
         }
+        // Replan without the entire failed group, including any helpers already compared.
+        if (excluded is not null && chosen.Any(c => excluded.ContainsKey(layout.Group(c.Id))))
+            return PlanReplication(config, destination, source, inventory, cast, go, folders, trueDat, diffyCat, excluded);
         if (adopting.Count > 0) warnings.Add($"Adopt the existing files at the locations shown? {string.Join(", ", adopting)}");
         if (fingerprint != Fingerprint(config)) throw new IOException("Installation state changed. Review it again.");
         return new(config, fingerprint, source, intent, items, changed,

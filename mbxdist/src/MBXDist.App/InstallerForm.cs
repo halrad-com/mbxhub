@@ -32,7 +32,17 @@ public sealed partial class InstallerForm : Form
         public override string ToString() => Running ? $"{Path}  (running)" : Path;
     }
     private readonly Button _browse = new() { Text = "Choose &destination…", AutoSize = true };
-    private readonly Button _apply = new() { Text = "&Install…", AutoSize = true, MinimumSize = new Size(116, 34), Enabled = false };
+    private readonly Button _apply = new() { Text = "&Update", AutoSize = true, MinimumSize = new Size(120, 36), Enabled = false };
+    private readonly Button _settings = new() { Text = "&Settings", AutoSize = true };
+    private readonly Label _locations = Note("Source and destination");
+    private readonly DataGridView _summary = new()
+    {
+        AccessibleName = "Available and installed versions", Dock = DockStyle.Fill, ReadOnly = true,
+        RowHeadersVisible = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+        AllowUserToResizeRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells,
+        BackgroundColor = SystemColors.Window, BorderStyle = BorderStyle.None, CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal
+    };
     private readonly Button _review = new() { Text = "&Refresh", AutoSize = true };
     private readonly Button _resume = new() { Text = "Finish &pending files", AutoSize = true };
     private readonly Button _verify = new() { Text = "&Verify installed files", AutoSize = true };
@@ -71,7 +81,7 @@ public sealed partial class InstallerForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 10);
         MinimumSize = new Size(580, 400);
-        ClientSize = new Size(650, 430);
+        ClientSize = new Size(860, 490);
         var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), AutoScroll = true };
         _inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         using var stream = typeof(InstallerForm).Assembly.GetManifestResourceStream("MBXDist.App.Assets.mbxdist-512.png")
@@ -81,7 +91,16 @@ public sealed partial class InstallerForm : Form
         var header = Line(logo, new Label { Text = "MBXHub", AutoSize = true, ForeColor = Color.FromArgb(232, 163, 23), Font = new Font(Font.FontFamily, 20, FontStyle.Bold), Margin = new Padding(8) });
         header.BackColor = Color.FromArgb(14, 27, 51);
         header.Padding = new Padding(6);
-        Row(header);
+        header.Dock = DockStyle.Top;
+        _locations.Dock = DockStyle.Top;
+        _locations.Padding = new Padding(4, 10, 4, 10);
+        _summary.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+        _summary.DefaultCellStyle.Padding = new Padding(4, 7, 4, 7);
+        _summary.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        foreach (var (name, width) in new[] { ("Component", 20), ("Source", 24), ("Destination", 24), ("Result", 32) })
+            _summary.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = name, FillWeight = width,
+                SortMode = DataGridViewColumnSortMode.NotSortable });
+        _inputs.Visible = false;
         foreach (var channel in Enum.GetValues<ReleaseChannel>())
             if (releases.Channels.ContainsKey(channel)) _sources.Items.Add(channel);
         _sources.Items.AddRange([InstallerPresenter.Peer, InstallerPresenter.Internal]);
@@ -109,7 +128,7 @@ public sealed partial class InstallerForm : Form
         _trueDatLocation.Controls.Add(_browseTrueDat);
         Row(_trueDatLocation);
         _copies.LinkColor = Color.DarkRed;
-        Row(_copies);
+        _copies.Dock = DockStyle.Top;
         AddPeerControls();
         // Keep the action and its explanation visible when the file grid needs scrolling.
         var footer = new TableLayoutPanel
@@ -118,17 +137,18 @@ public sealed partial class InstallerForm : Form
             ColumnCount = 1, Padding = new Padding(16, 6, 16, 10)
         };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _actions.Controls.AddRange([_apply, _review, _resume, _verify]);
+        _actions.Controls.AddRange([_apply, _resume, _review, _settings, _verify]);
+        _settings.Click += (_, _) => ShowSettings(!_inputs.Visible);
         footer.Controls.Add(_progress);
         footer.Controls.Add(_status);
         footer.Controls.Add(_actions);
-        body.Controls.Add(_inputs);
+        body.Controls.AddRange([_summary, _inputs, _copies, _locations, header]);
         Controls.Add(body);
         Controls.Add(footer);
         void WrapLabels()
         {
             var wrap = new Size(Math.Max(260, body.ClientSize.Width - body.Padding.Horizontal - 16), 0);
-            _copies.MaximumSize = _status.MaximumSize = _installed.MaximumSize = _details.MaximumSize = _sourcePath.MaximumSize = wrap;
+            _locations.MaximumSize = _copies.MaximumSize = _status.MaximumSize = _installed.MaximumSize = _details.MaximumSize = _sourcePath.MaximumSize = wrap;
         }
         body.ClientSizeChanged += (_, _) => WrapLabels();
         WrapLabels();
@@ -206,12 +226,30 @@ public sealed partial class InstallerForm : Form
                 }
                 await DiscoverDestinationAsync(CancellationToken.None);
                 if (IsDisposed) return;
+                // On first use, offer updates for components already at their intended destinations.
+                if (draft is null && _state.Replication is null && _presenter.Destination.Length > 0)
+                {
+                    bool Installed(string id) => _disk.Copies(id).Any(copy => SameFolder(copy.Folder, TargetLabel(id)));
+                    _cast.Checked = Installed("cast");
+                    _go.Checked = Installed("go");
+                    _trueDat.Checked = Installed("truedat") || _disk.SuggestedTrueDat is not null;
+                    _diffyCat.Checked = Installed("diffycat");
+                }
                 _loaded = _inputs.Enabled = _actions.Enabled = true;
                 await ChangeSourceAsync();
                 if (!IsDisposed && _sources.SelectedItem is null) _sources.DroppedDown = true;
             }
             catch (Exception ex) { if (!IsDisposed) _status.Text = ex.Message; }
         };
+    }
+
+    private void ShowSettings(bool open)
+    {
+        _inputs.Visible = open;
+        _summary.Visible = _locations.Visible = !open;
+        _settings.Text = open ? "&Back to updates" : "&Settings";
+        _verify.Visible = open && _state.Replication is not null;
+        if (open) ShowLibraryPicker();
     }
 
     private static bool SameFolder(string? a, string? b) =>
@@ -379,7 +417,8 @@ public sealed partial class InstallerForm : Form
             ? $"Pending {build} from {saved.Name} in {saved.Destination}. Close any program locking the files, then finish the pending files."
             : state.Packages.TryGetValue(Package, out var package) ? $"Recorded installation   {package.Version}" : "";
         _resume.Visible = saved?.Pending == true;
-        _verify.Visible = saved is not null;
+        _apply.Visible = saved?.Pending != true;
+        _verify.Visible = _inputs.Visible && saved is not null;
     }
 
     private void CancelReview()
@@ -396,6 +435,16 @@ public sealed partial class InstallerForm : Form
     {
         if (!_loaded || _presenter.Busy) return;
         CancelReview();
+        _summary.Rows.Clear();
+        _locations.Text = "";
+        if (_state.Replication?.Pending == true)
+        {
+            _apply.Visible = false;
+            _locations.Text = _installed.Text;
+            _status.Text = "Close the apps using these files, then choose Finish pending files.";
+            return;
+        }
+        _apply.Visible = _sources.SelectedItem is not null;
         int revision = _presenter.BeginReview();
         _reviewCancellation = new CancellationTokenSource();
         var token = _reviewCancellation.Token;
@@ -412,16 +461,20 @@ public sealed partial class InstallerForm : Form
                 await ReviewLocalAsync(revision, destination, token);
                 return;
             }
+            _locations.Text = $"Source    {channel}\nDestination    {destination}";
             _apply.Text = "Install";
             _status.Text = "Checking installation…";
             var error = await Task.Run(() => InstallerPresenter.ValidateDestination(destination), token);
             if (token.IsCancellationRequested) return;
-            if (error is not null) { _status.Text = error; return; }
-            if (_state.Replication?.Pending == true) { _status.Text = "Finish pending files before switching to a published channel."; return; }
+            if (error is not null) { ShowSettings(true); _status.Text = error; return; }
             var request = new InstallRequest(Package, channel, destination, _config,
                 _state.Replication is not null || _state.Channel != channel, _options.Feed);
             var plan = await Task.Run(() => _service.PlanAsync(request, token), token);
             if (token.IsCancellationRequested) return;
+            _summary.Rows.Add("MBXHub + Shell", plan.TargetVersion, plan.InstalledVersion ?? "Not installed",
+                plan.HasChanges ? InstallerPresenter.ActionLabel(plan.InstalledVersion, plan.TargetVersion, channel)
+                    : plan.InstalledVersion == plan.TargetVersion ? "Up to date" : "Installed version is newer");
+            _summary.ClearSelection();
             if (!_presenter.AcceptReview(revision, plan.HasChanges))
             {
                 _status.Text = plan.InstalledVersion == plan.TargetVersion ? "Installed files are verified and up to date."
@@ -458,7 +511,7 @@ public sealed partial class InstallerForm : Form
         if (operation == Operation.Apply)
         {
             if (published is null && local is null) return;
-            if (local is not null && !InstallerPresenter.CanUpdateDirectly(local, _state)
+            if (local is not null && !InstallerPresenter.CanApplyFromSummary(local, _state)
                 && !ConfirmReplication(local)) return;
             if (published is not null && _state.Replication is { } previous &&
                 MessageBox.Show(this, InstallerPresenter.PublishedSwitchNotice(previous, published), "Switch to a published channel",
@@ -515,6 +568,12 @@ public sealed partial class InstallerForm : Form
             _inputs.Enabled = _actions.Enabled = true;
             if (refreshLocal)
             {
+                // The journal contains only applied groups. Keep the user's choices for the next check.
+                if (operation == Operation.Apply)
+                {
+                    RememberSelection();
+                    ShowSettings(false);
+                }
                 await ReviewAsync();
                 if (verified && !IsDisposed && !_presenter.Busy)
                     _status.Text = "Recorded files verified. " + _status.Text;

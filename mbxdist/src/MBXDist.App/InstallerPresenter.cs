@@ -91,6 +91,42 @@ public sealed class InstallerPresenter
     internal static bool CanUpdateDirectly(ReplicationPlan plan, LocalState state) =>
         InstallerPreferences.StateKey(state) == plan.Fingerprint && IsRoutineUpdate(plan, state.Replication);
 
+    // The folder comparison has verified both files. A first update of an existing installation
+    // needs no extra prompt when every replacement is strictly newer and no target is moving.
+    internal static bool CanApplyFromSummary(ReplicationPlan plan, LocalState state)
+    {
+        if (CanUpdateDirectly(plan, state)) return true;
+        if (plan.Source is not FolderSource || !plan.HasChanges || plan.Blocker is not null
+            || state.Replication?.Pending == true || state.Packages.Count != 0 && state.Replication is null
+            || InstallerPreferences.StateKey(state) != plan.Fingerprint) return false;
+        var next = plan.Intent;
+        if (state.Replication is { } saved &&
+            (!string.Equals(saved.Folder, next.Folder, StringComparison.OrdinalIgnoreCase)
+            || next.Components.Any(file => !string.Equals(saved.FolderFor(file.Id), next.FolderFor(file.Id),
+                StringComparison.OrdinalIgnoreCase)))) return false;
+        var selected = plan.Items.Where(item => item.Selected);
+        return selected.Any(item => item.Action.StartsWith("Update", StringComparison.Ordinal))
+            && selected.All(item => item.Action is "Update" or "Update (locked)" or "Up to date");
+    }
+
+    internal static string ComponentName(string group) => group switch
+    {
+        "hub" => "MBXHub + Shell", "cast" => "MBXCast", "go" => "MBXGo",
+        "truedat" => "TrueDat", "diffycat" => "DiffyCat", _ => group
+    };
+
+    internal static string ResultFor(IEnumerable<ReplicationItem> group)
+    {
+        var actions = group.Select(item => item.Action).ToArray();
+        if (actions.Any(action => action.Contains("(locked)", StringComparison.Ordinal))) return "Close MusicBee before updating";
+        if (actions.Contains("Conflicting build")) return "Conflicting builds";
+        if (actions.Contains("Downgrade")) return "Installed version is newer";
+        if (actions.Contains("Replace")) return "Cannot confirm a newer build";
+        if (actions.Contains("Update")) return "Update available";
+        if (actions.Contains("Install")) return "Ready to install";
+        return actions.Length > 0 && actions.All(a => a == "Up to date") ? "Up to date" : "Could not compare";
+    }
+
     internal static bool IsRoutineUpdate(ReplicationPlan plan, ReplicationState? saved)
     {
         var next = plan.Intent;

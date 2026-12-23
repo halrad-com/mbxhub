@@ -136,16 +136,9 @@ public sealed partial class InstallerForm
         _browseSource.Text = IsPeer ? "Use a source &folder…" : "Choose &source…";
         _components.Height = Math.Max(201, _components.ColumnHeadersHeight + (IsPeer ? 4 : 6) * (2 * Font.Height + 9) + 8);
         _apply.Visible = _sources.SelectedItem is not null;
-        if (local && WindowState == FormWindowState.Normal)
-        {
-            var area = Screen.FromControl(this).WorkingArea;
-            var want = LogicalToDeviceUnits(new Size(1130, IsPeer ? 840 : 760));
-            int width = Math.Min(area.Width, Math.Max(Width, want.Width));
-            int height = Math.Min(area.Height, Math.Max(Height, want.Height));
-            int x = Math.Clamp(Left + (Width - width) / 2, area.Left, area.Right - width);
-            int y = Math.Clamp(Top + (Height - height) / 2, area.Top, area.Bottom - height);
-            Bounds = new Rectangle(x, y, width, height);
-        }
+        if (_sources.SelectedItem is null) ShowSettings(true);
+        if (IsPeer && !_hubs.IsHandleCreated) _ = _hubs.Handle;
+        if (_inputs.Visible) ShowLibraryPicker();
         if (IsPeer) await ScanAsync();
         else await ReviewAsync();
     }
@@ -265,7 +258,7 @@ public sealed partial class InstallerForm
         return version;
     }
 
-    private void ShowFiles(SourceInventory? inventory = null, ReplicationPlan? plan = null)
+    private void ShowFiles(SourceInventory? inventory = null, ReplicationPlan? plan = null, Dictionary<string, string>? excluded = null)
     {
         _components.Rows.Clear();
         var plugins = _presenter.Destination;
@@ -285,7 +278,8 @@ public sealed partial class InstallerForm
             bool optionalTool = id == "truedat" && _trueDat.Enabled && !_trueDat.Checked
                 || id == "diffycat" && _diffyCat.Enabled && !_diffyCat.Checked;
             var from = offered ?? (inventory is null ? "—" : optionalTool ? "Available" : "Unavailable");
-            var action = optionalTool ? "Skip" : item?.Action ?? "";
+            var group = (_folders.Layout ?? InstallManifest.Default).Group(id);
+            var action = optionalTool ? "Not selected" : excluded?.GetValueOrDefault(group) ?? item?.Action ?? "";
             var index = _components.Rows.Add(SourceComponent.FileNameFor(id), found, BuildLabel(from), action, target);
             var row = _components.Rows[index];
             row.Tag = id;
@@ -356,7 +350,8 @@ public sealed partial class InstallerForm
 
     private void ResetOffer()
     {
-        _apply.Text = "&Install…";
+        _apply.Text = "&Update";
+        _summary.Rows.Clear();
         _cast.Enabled = _go.Enabled = _trueDat.Enabled = _diffyCat.Enabled = false;
         ShowFiles();
         _components.Columns[2].HeaderText = "Offered";
@@ -416,7 +411,7 @@ public sealed partial class InstallerForm
         IReplicationSource source;
         if (IsPeer)
         {
-            if (_scan is not null || Selection is not { } hub) { _status.Text = SelectionHint(); return; }
+            if (_scan is not null || Selection is not { } hub) { ShowSettings(true); _status.Text = SelectionHint(); return; }
             _details.Text = $"{hub.Name}  ·  {Address(hub)}  ·  Running {hub.RunningVersion}  ·  Build {hub.BuildId ?? "unknown"}"
                 + $"\nTrueDat  ·  {InstallerPresenter.TrueDat(hub, DateTimeOffset.UtcNow).Details}";
             if (hub.Conflict) _details.Text += "\nDuplicate Hub ID. Confirm the address before replicating.";
@@ -440,7 +435,8 @@ public sealed partial class InstallerForm
             _sourcePath.Text = folder.Length == 0 ? "" : $"Copy from  {folder}";
             if (folder.Length == 0)
             {
-                _status.Text = "Choose the build folder to copy from. Check Install to for each file. MBXDist remembers your choices.";
+                ShowSettings(true);
+                _status.Text = "Choose the build folder once. MBXDist will remember it.";
                 return;
             }
             _status.Text = "Checking the source folder…";
@@ -454,12 +450,14 @@ public sealed partial class InstallerForm
             _sourcePath.Text = $"Copy from  {resolved.Root}";
             _trueDat.Enabled = _trueDat.Checked || hasTrueDat;
             _diffyCat.Enabled = _diffyCat.Checked || hasDiffyCat;
+            _service.VerifyFolderFiles(resolved);
             resolved.IncludeTrueDat = _trueDat.Checked;
             resolved.IncludeDiffyCat = _diffyCat.Checked;
             source = resolved;
         }
 
-        _status.Text = "Checking the source inventory…";
+        _locations.Text = $"Source    {(source is FolderSource local ? local.Root : ((PeerSource)source).Hub.Name)}\nDestination    {destination}";
+        _status.Text = "Checking for updates…";
         SourceInventory inventory;
         try { inventory = await source.ReadInventoryAsync(token); }
         catch (Exception ex) when (source is PeerSource && !token.IsCancellationRequested)
@@ -484,41 +482,83 @@ public sealed partial class InstallerForm
         }
         var name = source is PeerSource selected ? selected.Hub.Name : "folder";
         _components.Columns[2].HeaderText = $"From {name}";
-        _cast.Enabled = inventory.Components.Any(c => c.Id == "cast");
-        _go.Enabled = inventory.Components.Any(c => c.Id == "go");
+        _cast.Enabled = _cast.Checked || inventory.Components.Any(c => c.Id == "cast");
+        _go.Enabled = _go.Checked || inventory.Components.Any(c => c.Id == "go");
         ShowFiles(inventory);
         bool trueDat = !IsPeer && _trueDat.Checked, diffyCat = !IsPeer && _diffyCat.Checked;
-        if (trueDat && NeedsLibrary("truedat") || diffyCat && NeedsLibrary("diffycat"))
-        {
-            _status.Text = "Choose a default library or select a folder for each tool under Install to.";
-            return;
-        }
-        if (trueDat && !inventory.Components.Any(c => c.Id == "truedat")
-            || diffyCat && !inventory.Components.Any(c => c.Id == "diffycat"))
-        {
-            _status.Text = "A selected tool is missing from this build. Choose another source or clear its checkbox to keep your existing copy.";
-            return;
-        }
+        var excluded = source is FolderSource buildSource
+            ? new Dictionary<string, string>(buildSource.Unavailable) : new Dictionary<string, string>();
+        if (trueDat && NeedsLibrary("truedat")) excluded.TryAdd("truedat", "Choose a folder in Settings");
+        if (diffyCat && NeedsLibrary("diffycat")) excluded.TryAdd("diffycat", "Choose a folder in Settings");
         _status.Text = "Checking installed files…";
         var error = await Task.Run(() => InstallerPresenter.ValidateDestination(destination), token);
         if (token.IsCancellationRequested) return;
-        if (error is not null) { _status.Text = error; return; }
+        if (error is not null) { ShowSettings(true); _status.Text = error; return; }
 
         // Pass saved choices through even when the source omits an optional file.
         bool cast = _cast.Checked, go = _go.Checked;
         var folders = _folders;
         var plan = await Task.Run(() => _service.PlanReplication(_config, destination, source, inventory, cast, go,
-            folders, trueDat, diffyCat), token);
+            folders, trueDat, diffyCat, excluded), token);
         if (token.IsCancellationRequested || !_presenter.CurrentReview(revision)) return;
-        ShowFiles(inventory, plan);
-        var routine = InstallerPresenter.CanUpdateDirectly(plan, _state);
-        _apply.Text = routine ? "&Update" : !plan.HasChanges && plan.Blocker is null ? "Up to date" : "&Install…";
-        _apply.Enabled = _presenter.AcceptReview(revision, plan.HasChanges, plan.Blocker);
+        ShowFiles(inventory, plan, excluded);
+        var omitted = ShowComparison(inventory, plan, excluded);
+        var changes = plan.Items.Where(item => item.Selected && item.Action != "Up to date").ToArray();
+        var uncertain = changes.Any(item => item.Action.StartsWith("Downgrade", StringComparison.Ordinal)
+            || item.Action.StartsWith("Replace", StringComparison.Ordinal));
+        var blocked = plan.Blocker ?? (uncertain ? "The source is older or cannot be confirmed as newer. No files will be replaced." : null);
+        var ready = plan.HasChanges && changes.Length > 0;
+        var direct = InstallerPresenter.CanApplyFromSummary(plan, _state);
+        _apply.Text = changes.Any(item => item.Action == "Install") ? "&Install…" : direct || !ready ? "&Update" : "&Update…";
+        _apply.Enabled = _presenter.AcceptReview(revision, ready, blocked);
         if (_apply.Enabled) _replication = plan;
-        _status.Text = plan.Blocker ?? plan.Warning ?? (plan.HasChanges
-            ? routine ? "A newer build is available. Update installs the files shown above."
-                      : "Click Install to review the selected files and confirm their destinations."
-            : "The selected files are up to date.");
+        _status.Text = blocked ?? (!ready
+            ? omitted ? "No updates to apply. Check the results above." : "Everything selected is up to date."
+            : changes.Any(item => item.Action.EndsWith("(locked)", StringComparison.Ordinal))
+                ? "Close MusicBee and MBXHub before updating. Files still in use will wait."
+                : omitted ? "Only the available changes will be applied. Other files will stay as they are."
+                : direct ? "Updates available." : "Review the changes before installing.");
+    }
+
+    private bool ShowComparison(SourceInventory inventory, ReplicationPlan plan, Dictionary<string, string> excluded)
+    {
+        _summary.Rows.Clear();
+        bool omitted = false;
+        var layout = plan.Intent.Folders.Layout ?? InstallManifest.Default;
+        foreach (var id in IsPeer ? SourceComponent.Ids : SourceComponent.FolderIds)
+        {
+            if (layout.Group(id) != id) continue; // One row for Hub + Shell and one for TrueDat + its helpers.
+            var requested = id switch
+            {
+                "cast" => _cast.Checked, "go" => _go.Checked,
+                "truedat" => _trueDat.Checked, "diffycat" => _diffyCat.Checked, _ => true
+            };
+            var target = TargetLabel(id);
+            var installed = _disk.Copies(id).FirstOrDefault(copy => SameFolder(copy.Folder, target))?.Version;
+            var offered = inventory.Components.FirstOrDefault(file => file.Id == id)?.ProductVersion;
+            var entries = plan.Items.Where(item => layout.Group(item.Id) == id && item.Selected).ToArray();
+            var primary = entries.FirstOrDefault(item => item.Id == id);
+            if (primary is not null) installed = primary.Installed == "Absent" ? null : primary.Installed;
+            if (!requested && installed is null) continue;
+
+            string result;
+            if (!requested) result = "Not selected in Settings";
+            else if (excluded.TryGetValue(id, out var reason)) { result = reason; omitted = true; }
+            else if (offered is null) { result = "Not in this build"; omitted = true; }
+            else result = InstallerPresenter.ResultFor(entries);
+
+            string label = InstallerPresenter.ComponentName(id);
+            int index = _summary.Rows.Add(label, offered is null ? "—" : BuildLabel(offered).Split('+')[0],
+                installed is null ? NeedsLibrary(id) ? "Choose folder" : "Not installed" : BuildLabel(installed).Split('+')[0], result);
+            var row = _summary.Rows[index];
+            row.Cells[1].ToolTipText = offered ?? "";
+            row.Cells[2].ToolTipText = installed is null ? target : $"{target}\n{installed}";
+            row.Cells[3].Style.ForeColor = !requested ? SystemColors.GrayText
+                : result == "Up to date" ? Color.DarkGreen
+                : result is "Update available" or "Ready to install" ? Color.RoyalBlue : Color.SaddleBrown;
+        }
+        _summary.ClearSelection();
+        return omitted;
     }
 
     private bool ConfirmReplication(ReplicationPlan plan)
