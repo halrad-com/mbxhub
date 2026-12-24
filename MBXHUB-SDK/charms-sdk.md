@@ -654,6 +654,12 @@ Named separately, because merging any two of them is how a format rots.
 
 **What `apiVersion` is intended to promise:** under a fixed value we will not remove a field, change a response type, or retire a route; we may add. A change gets a version bump and notice two releases ahead. It is deliberately not our product version, and it is the one to pin against. That promise is proposed rather than committed — the one commitment on this page is the open read surface, and it says so on purpose.
 
+### Library rows: say which shape you read
+
+When a request asks for extra fields with `include=` or `select=`, `/library/files`, `/library/search` and `POST /library/files/batch` can answer in two shapes. Nested: the fields are in each row’s `extra` object. Flat: the fields are on the row itself, beside `title` and `artist`, and the row has no `extra`. Which shape a request gets when it does not say is a hub setting, `browse.defaultFlat`, off as shipped.
+
+Say it in every such request: `flat=false` if your page reads `extra`, `flat=true` if it reads the row. A page that says so works the same on every hub, whatever that hub’s default is or becomes. The hub’s own Browse and Track Info pages do this.
+
 ## Verification and limits
 
 The documentation reconciliation ran 270 targeted Release tests, all passing, covering placement resolution (including the 18-manifest, 32-entry seeded corpus), menu eligibility, launching, runtime prompts, registry transitions, callbacks, dispatch enforcement, and refusal vocabulary. These are automated checks of the implementation, not proof of deployment or end-to-end operation on your installation.
