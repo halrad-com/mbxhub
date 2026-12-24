@@ -125,12 +125,26 @@ public sealed partial class DistributionService
         };
     }
 
-    // What the signature is on the verified copy of a pending file, for the review that finishes it.
-    private SignatureState? PendingSignature(string config, SourceComponent file, string target)
+    // What the signature is on the copy the install would use, for the review that finishes a pending file.
+    // The install takes the cached copy, then the pending file, and only one that is the recorded build.
+    // A copy that is not gets no label: its signature says nothing about the file that will be installed.
+    private SignatureState? PendingSignature(string config, SourceComponent file, string target, ReplicationState intent)
     {
         if (FixtureReader is not null) return null;
-        var copy = new[] { CachePath(config, file), target + ".pending" }.FirstOrDefault(File.Exists);
-        return copy is null ? null : _policy.Describe(_signature.Check(copy));
+        foreach (var copy in new[] { CachePath(config, file), target + ".pending" })
+        {
+            if (!File.Exists(copy)) continue;
+            try
+            {
+                if (Read(file.Id, copy, intent) == file) return _policy.Describe(_signature.Check(copy));
+                System.Diagnostics.Trace.TraceWarning("{0} is not the recorded build of {1}. Its signature is not shown.", copy, file.FileName);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                System.Diagnostics.Trace.TraceWarning("Cannot read {0}. Its signature is not shown. {1}", copy, ex.Message);
+            }
+        }
+        return null;
     }
 
     public ReplicationPlan PlanReplication(string config, string destination, IReplicationSource source,
@@ -389,7 +403,7 @@ public sealed partial class DistributionService
             try
             {
                 var path = package.Target(file.Id);
-                signature = PendingSignature(config, file, path);
+                signature = PendingSignature(config, file, path, intent);
                 var actual = File.Exists(path) ? ReadInstalled(file.Id, path) : null;
                 installed = actual?.ProductVersion ?? "Absent";
                 action = BuildComparison.Compare(actual, file) switch

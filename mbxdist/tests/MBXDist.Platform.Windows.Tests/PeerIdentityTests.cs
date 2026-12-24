@@ -159,6 +159,44 @@ public sealed class PeerIdentityTests : IDisposable
         Assert.All(review.Items, item => Assert.Equal(SignatureState.NotSigned, item.Signature));
     }
 
+    // The review may only name the signature of a copy the install would use: one that is the recorded build.
+    [Fact]
+    public async Task The_review_names_no_signature_for_a_copy_that_is_not_the_recorded_build()
+    {
+        var (_, config, plugins, _, _, plan) = await PlanStrictHelperFolder();
+        var state = new LocalState { TargetRoots = { ["musicbee-plugins"] = plugins } };
+        state.Replication = plan.Intent with { Pending = true };
+        new StateStore(config).Save(state);
+        var read = new Recording(Unsigned);
+        var service = new DistributionService(new ReleaseIndex(), read, new PinnedThumbprintPolicy([Pin]),
+            _ => throw new InvalidOperationException("No public network calls expected."));
+
+        // A cached copy with other bytes than the recorded build: the install rejects it.
+        foreach (var file in plan.Intent.Components)
+        {
+            var cache = Directory.CreateDirectory(Path.Combine(config + ".work", "replication", file.Sha256));
+            File.WriteAllText(Path.Combine(cache.FullName, file.FileName), "not the recorded build");
+        }
+        Assert.All(service.ReviewPending(config).Items, item => Assert.Null(item.Signature));
+        Assert.Empty(read.Paths);
+
+        // The pending file beside the target is the recorded build, so its signature is the one named.
+        var one = plan.Intent.Components[0];
+        var target = Path.Combine(plan.Intent.FolderFor(one.Id), one.FileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target + ".pending", "third party " + one.Id);
+        var review = service.ReviewPending(config);
+        Assert.Equal(SignatureState.NotSigned, review.Items.Single(item => item.Id == one.Id).Signature);
+        Assert.Equal([target + ".pending"], read.Paths);
+        Assert.All(review.Items.Where(item => item.Id != one.Id), item => Assert.Null(item.Signature));
+    }
+
+    private sealed class Recording(SignatureResult result) : ISignatureCheck
+    {
+        public List<string> Paths { get; } = [];
+        public SignatureResult Check(string filePath) { Paths.Add(filePath); return result; }
+    }
+
     private async Task<(DistributionService Service, string Config, string Plugins, FolderSource Source, SourceInventory Inventory, ReplicationPlan Plan)> PlanStrictHelperFolder()
     {
         var config = Path.Combine(_dir, "state.json");
