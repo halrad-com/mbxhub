@@ -19,6 +19,21 @@ public class WindowsAuthenticodeCheckTests : IDisposable
         Assert.Null(result.ThumbprintSha256);
     }
 
+    // Real files through Windows' own check: the .NET runtime this test runs on carries Microsoft's signature,
+    // and this test assembly carries none.
+    [Fact]
+    public void Real_files_are_described_as_what_Windows_finds_on_them()
+    {
+        var check = new WindowsAuthenticodeCheck();
+        var policy = new MBXDist.Core.Verify.PinnedThumbprintPolicy(["ABCD"]);
+        var runtime = Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "coreclr.dll");
+
+        var signed = check.Check(runtime);
+        Assert.True(signed.Trusted);
+        Assert.Equal(MBXDist.Core.Verify.SignatureState.OtherPublisher, policy.Describe(signed));
+        Assert.Equal(MBXDist.Core.Verify.SignatureState.NotSigned, policy.Describe(check.Check(typeof(WindowsAuthenticodeCheckTests).Assembly.Location)));
+    }
+
     [SignedFixtureFact]
     public void Signed_fixture_is_trusted_with_expected_thumbprint()
     {

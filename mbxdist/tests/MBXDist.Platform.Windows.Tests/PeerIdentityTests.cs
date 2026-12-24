@@ -1,6 +1,7 @@
 using MBXDist.App;
 using MBXDist.Core.Model;
 using MBXDist.Core.Net;
+using MBXDist.Core.State;
 using MBXDist.Core.Verify;
 namespace MBXDist.Platform.Windows.Tests;
 
@@ -127,6 +128,39 @@ public sealed class PeerIdentityTests : IDisposable
     [Fact]
     public async Task A_strict_folder_offers_the_TrueDat_helpers_and_its_review_says_they_are_not_signed()
     {
+        var (_, _, _, source, inventory, plan) = await PlanStrictHelperFolder();
+        Assert.Equal(SourceComponent.HelperIds.Order(), inventory.Components.Select(file => file.Id).Order());
+        Assert.All(SourceComponent.HelperIds, id => Assert.Equal(SignatureState.NotSigned, source.SignatureOf(id)));
+
+        var offered = plan.Items.Where(item => item.Selected).ToArray();
+        Assert.Equal(SourceComponent.HelperIds.Count, offered.Length);
+        Assert.All(offered, item => Assert.Equal(SignatureState.NotSigned, item.Signature));
+        Assert.All(offered, item => Assert.EndsWith("\nNot signed", InstallerPresenter.WithSignature("build", item)));
+    }
+
+    [Fact]
+    public async Task The_review_that_finishes_a_pending_update_names_the_signature_of_each_copy_it_holds()
+    {
+        var (service, config, plugins, _, _, plan) = await PlanStrictHelperFolder();
+        var state = new LocalState { TargetRoots = { ["musicbee-plugins"] = plugins } };
+        state.Replication = plan.Intent with { Pending = true };
+        new StateStore(config).Save(state);
+
+        // Nothing was copied yet, so there is no file whose signature could be read.
+        Assert.All(service.ReviewPending(config).Items, item => Assert.Null(item.Signature));
+
+        foreach (var file in plan.Intent.Components)
+        {
+            var cache = Directory.CreateDirectory(Path.Combine(config + ".work", "replication", file.Sha256));
+            File.WriteAllText(Path.Combine(cache.FullName, file.FileName), "third party " + file.Id);
+        }
+        var review = service.ReviewPending(config);
+        Assert.Equal(SourceComponent.HelperIds.Count, review.Items.Count);
+        Assert.All(review.Items, item => Assert.Equal(SignatureState.NotSigned, item.Signature));
+    }
+
+    private async Task<(DistributionService Service, string Config, string Plugins, FolderSource Source, SourceInventory Inventory, ReplicationPlan Plan)> PlanStrictHelperFolder()
+    {
         var config = Path.Combine(_dir, "state.json");
         var plugins = Directory.CreateDirectory(Path.Combine(_dir, "MusicBee", "Plugins")).FullName;
         using (var stream = typeof(InstallManifest).Assembly.GetManifestResourceStream("MBXDist.Core.mbxhub.manifest.json"))
@@ -147,15 +181,9 @@ public sealed class PeerIdentityTests : IDisposable
         service.VerifyFolderFiles(source);
 
         var inventory = await source.ReadInventoryAsync(default);
-        Assert.Equal(SourceComponent.HelperIds.Order(), inventory.Components.Select(file => file.Id).Order());
-        Assert.All(SourceComponent.HelperIds, id => Assert.Equal(SignatureState.NotSigned, source.SignatureOf(id)));
-
         var plan = service.PlanReplication(config, plugins, source, inventory, false, false,
             new ComponentFolders { Layout = layout }, true, false, new Dictionary<string, string>(source.Unavailable));
-        var offered = plan.Items.Where(item => item.Selected).ToArray();
-        Assert.Equal(SourceComponent.HelperIds.Count, offered.Length);
-        Assert.All(offered, item => Assert.Equal(SignatureState.NotSigned, item.Signature));
-        Assert.All(offered, item => Assert.EndsWith("\nNot signed", InstallerPresenter.WithSignature("build", item)));
+        return (service, config, plugins, source, inventory, plan);
     }
 
     [Fact]
