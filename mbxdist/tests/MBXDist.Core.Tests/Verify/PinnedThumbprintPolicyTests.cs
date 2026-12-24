@@ -33,6 +33,17 @@ public class PinnedThumbprintPolicyTests
         Assert.False(Policy().IsAcceptable(new SignatureResult(true, "")));
     }
 
+    [Fact]
+    public void Describes_a_signature_without_accepting_or_refusing_the_file()
+    {
+        Assert.Equal(SignatureState.Halrad, Policy().Describe(new SignatureResult(true, "aabbccddee")));
+        Assert.Equal(SignatureState.OtherPublisher, Policy().Describe(new SignatureResult(true, "ffffffffff")));
+        Assert.Equal(SignatureState.NotValid, Policy().Describe(new SignatureResult(false, "aabbccddee")));
+        Assert.Equal(SignatureState.NotValid, Policy().Describe(new SignatureResult(false, "ffffffffff")));
+        Assert.Equal(SignatureState.NotSigned, Policy().Describe(new SignatureResult(false, null)));
+        Assert.Equal(SignatureState.NotSigned, Policy().Describe(new SignatureResult(true, "")));
+    }
+
     /// <summary>The pinned value is a SHA-256 cert hash, so a SHA-1 thumbprint of the same certificate
     /// must not satisfy it. Both values below are the real HALRAD LLC signing cert, read from
     /// publish/MBXHub.exe — this pins the intent that signtool's "SHA1 hash" line is the wrong one to

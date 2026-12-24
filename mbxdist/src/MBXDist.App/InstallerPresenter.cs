@@ -3,6 +3,7 @@ using Microsoft.Win32.SafeHandles;
 using MBXDist.Core.Diff;
 using MBXDist.Core.Model;
 using MBXDist.Core.Net;
+using MBXDist.Core.Verify;
 using MBXDist.Core.Versioning;
 using System.Globalization;
 namespace MBXDist.App;
@@ -128,6 +129,24 @@ public sealed class InstallerPresenter
         return selected.Any(item => item.Action.StartsWith("Update", StringComparison.Ordinal))
             && selected.All(item => item.Action is "Update" or "Update (locked)" or "Up to date");
     }
+
+    // How the review names what the signature check found. Null when the file has not been read yet.
+    internal static string? SignatureLabel(SignatureState? found) => found switch
+    {
+        SignatureState.Halrad => "Signed by HALRAD",
+        SignatureState.NotSigned => "Not signed",
+        SignatureState.OtherPublisher => "Signed by another publisher",
+        SignatureState.NotValid => "Signature not valid",
+        _ => null
+    };
+
+    // Another Hub's files are read only after they arrive, so its review cannot name each signature.
+    internal const string PeerSignatureNote =
+        "Files from another Hub are checked when they arrive. A file that is not signed by HALRAD is not installed.";
+
+    // A line of text with the file's signature under it, when the signature is known.
+    internal static string WithSignature(string text, ReplicationItem? item) =>
+        SignatureLabel(item?.Signature) is { } signed ? $"{text}\n{signed}" : text;
 
     internal static string ResultFor(IEnumerable<ReplicationItem> group)
     {

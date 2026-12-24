@@ -18,6 +18,15 @@ public sealed class PinnedThumbprintPolicy
         return _pinned.Contains(Normalize(result.ThumbprintSha256));
     }
 
+    /// <summary>Say what a signature is, without accepting or refusing the file. A file with no signer
+    /// certificate counts as not signed.</summary>
+    public SignatureState Describe(SignatureResult result)
+    {
+        if (string.IsNullOrEmpty(result.ThumbprintSha256)) return SignatureState.NotSigned;
+        if (!result.Trusted) return SignatureState.NotValid;
+        return IsAcceptable(result) ? SignatureState.Halrad : SignatureState.OtherPublisher;
+    }
+
     private static string Normalize(string t)
         => new string(t.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
 }

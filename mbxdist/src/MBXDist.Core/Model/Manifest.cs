@@ -7,7 +7,8 @@ public sealed class Manifest
     public string DisplayName { get; set; } = "";
     // Optional discovery hint on a receiver's loose-file manifest.
     public string? SourceFolder { get; set; }
-    // On a receiver's manifest, true refuses every folder file not signed by HALRAD.
+    // On a receiver's manifest, true refuses a folder file that HALRAD signs when it does not carry that signature.
+    // A resource marked authenticode false is third-party and is taken unsigned either way.
     public bool? Strict { get; set; }
     public List<Dependency> Dependencies { get; set; } = new();
     public List<ResourceEntry> Resources { get; set; } = new();

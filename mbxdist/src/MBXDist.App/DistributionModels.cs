@@ -1,8 +1,12 @@
 using MBXDist.Core.Model;
 using MBXDist.Core.Net;
+using MBXDist.Core.Verify;
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MBXDist.Platform.Windows.Tests")]
 namespace MBXDist.App;
-public sealed record ReplicationItem(string Id, string Installed, string Offered, string Action, bool Selected);
+/// <summary>One file in a review. Signature is what the check found on the offered file, or null when the
+/// file has not been read yet, as with a file another Hub will send.</summary>
+public sealed record ReplicationItem(string Id, string Installed, string Offered, string Action, bool Selected,
+    SignatureState? Signature = null);
 
 public sealed class ReplicationPlan
 {

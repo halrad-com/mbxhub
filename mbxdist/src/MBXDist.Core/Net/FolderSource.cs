@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using MBXDist.Core.Model;
+using MBXDist.Core.Verify;
 
 namespace MBXDist.Core.Net;
 
@@ -17,8 +18,12 @@ public sealed class FolderSource : IReplicationSource
     public bool IncludeDiffyCat { get; set; }
     public string? DiffyCatNotice { get; private set; }
 
-    // The installer supplies the receiver's identity check. Other callers keep strict inventory behavior.
-    public Func<string, string, SourceComponent>? VerifyFile { get; set; }
+    // The installer supplies the receiver's identity check, which also says what the file's signature is.
+    // Other callers keep strict inventory behavior.
+    public Func<string, string, (SourceComponent File, SignatureState? Signature)>? VerifyFile { get; set; }
+    private readonly Dictionary<string, SignatureState> _signatures = new();
+    /// <summary>What the receiver's check found on an offered file's signature. Null when the file was not checked.</summary>
+    public SignatureState? SignatureOf(string componentId) => _signatures.TryGetValue(componentId, out var found) ? found : null;
     // Recovery may only need some of the files.
     public bool AllowPartial { get; init; }
     private bool Partial => AllowPartial || VerifyFile is not null;
@@ -149,6 +154,7 @@ public sealed class FolderSource : IReplicationSource
         DiffyCatNotice = null;
         _unavailable.Clear();
         _modified.Clear();
+        _signatures.Clear();
         var components = new List<SourceComponent>();
         foreach (var id in Layout.Roles)
         {
@@ -166,7 +172,11 @@ public sealed class FolderSource : IReplicationSource
 
                 _modified[id] = File.GetLastWriteTimeUtc(path);
                 SourceComponent component;
-                if (VerifyFile is { } verify) component = verify(id, path);
+                if (VerifyFile is { } verify)
+                {
+                    (component, var signature) = verify(id, path);
+                    if (signature is { } found) _signatures[id] = found;
+                }
                 else
                 {
                     await using var file = Open(path);

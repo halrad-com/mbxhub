@@ -301,7 +301,7 @@ public sealed partial class InstallerForm
             var row = _components.Rows[index];
             row.Tag = id;
             row.Cells[1].ToolTipText = string.Join("\n", copies.Select(c => $"{c.Folder}   {c.Version}"));
-            row.Cells[2].ToolTipText = from;
+            row.Cells[2].ToolTipText = InstallerPresenter.WithSignature(from, item);
             if (copies.Count > 1) row.Cells[1].Style.ForeColor = Shade(Color.DarkRed, Color.LightCoral);
             row.Cells[4].ToolTipText = id is "hub" or "shell" ? "Change the MusicBee folder for Hub and Shell"
                 : SourceComponent.HelperIds.Contains(id) ? "Change the folder for TrueDat and its four helpers"
@@ -688,7 +688,7 @@ public sealed partial class InstallerForm
             if (id == "hub" && bundle is not null)
                 foreach (int column in new[] { 1, 2 })
                     bundle.Cells[column].Value = row.Cells[column].Value?.ToString()?.Split('\n')[0];
-            row.Cells[1].ToolTipText = offered ?? "";
+            row.Cells[1].ToolTipText = InstallerPresenter.WithSignature(offered ?? "", plan.Items.FirstOrDefault(item => item.Id == id));
             row.Cells[2].ToolTipText = installed is null ? target : $"{target}\n{installed}";
             row.Cells[3].Style.ForeColor = ResultColor(result);
         }
@@ -715,9 +715,10 @@ public sealed partial class InstallerForm
     private bool ConfirmReplication(ReplicationPlan plan, bool finishing = false)
     {
         var source = plan.Source is PeerSource peer ? $"{peer.Hub.Name} ({Address(peer.Hub)})" : plan.Intent.Folder;
-        var lines = plan.Items.Where(item => item.Selected).Select(item =>
-            $"{item.Action}   {Path.Combine(plan.Intent.FolderFor(item.Id), SourceComponent.FileNameFor(item.Id))}\n{BuildLabel(item.Installed)} → {BuildLabel(item.Offered)}");
+        var lines = plan.Items.Where(item => item.Selected).Select(item => InstallerPresenter.WithSignature(
+            $"{item.Action}   {Path.Combine(plan.Intent.FolderFor(item.Id), SourceComponent.FileNameFor(item.Id))}\n{BuildLabel(item.Installed)} → {BuildLabel(item.Offered)}", item));
         string text = $"Source — copy from {source}\nInstall to the following locations\n\n{string.Join("\n\n", lines)}";
+        if (plan.Source is PeerSource) text += "\n\n" + InstallerPresenter.PeerSignatureNote;
         if (plan.Warning is not null) text += "\n\n" + plan.Warning;
         if (!finishing && _state.Replication?.Pending == true) text += "\n\nTo finish the saved build instead, choose No and click Finish update.";
         return MessageBox.Show(this, text + "\n\nInstall these files?", "Review MBXHub files",

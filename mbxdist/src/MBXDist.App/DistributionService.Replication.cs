@@ -5,6 +5,7 @@ using MBXDist.Core.Model;
 using MBXDist.Core.Net;
 using MBXDist.Core.Orchestration;
 using MBXDist.Core.State;
+using MBXDist.Core.Verify;
 using MBXDist.Platform.Windows;
 
 namespace MBXDist.App;
@@ -21,13 +22,11 @@ public sealed partial class DistributionService
     internal bool Elevated { private get; init; } = Environment.IsPrivilegedProcess;
 
     // Files from another Hub must be signed. Files from the user's own folder are taken as they are.
-    private SourceComponent Read(string id, string path, ReplicationState intent) => Read(id, path, intent.Folder is not null, false);
-
-    private SourceComponent Read(string id, string path, bool folder, bool strict)
+    private SourceComponent Read(string id, string path, ReplicationState intent)
     {
         if (FixtureReader is { } reader) return reader(id, path);
         var identity = new ComponentIdentity(_signature, _policy);
-        return folder && !strict ? identity.ReadFromFolder(id, path) : identity.Read(id, path, strict);
+        return intent.Folder is not null ? identity.ReadFromFolder(id, path) : identity.Read(id, path);
     }
 
     private SourceComponent ReadInstalled(string id, string path)
@@ -117,7 +116,21 @@ public sealed partial class DistributionService
     {
         bool strict = source.Layout.Strict;
         System.Diagnostics.Trace.TraceInformation("Checking folder files. Strict {0}.", strict);
-        source.VerifyFile = (id, path) => Read(id, path, folder: true, strict);
+        source.VerifyFile = (id, path) =>
+        {
+            if (FixtureReader is { } reader) return (reader(id, path), null);
+            var (file, found) = new ComponentIdentity(_signature, _policy).ReadOffered(id, path, folder: true, strict);
+            System.Diagnostics.Trace.TraceInformation("{0}: {1}.", file.FileName, InstallerPresenter.SignatureLabel(found));
+            return (file, found);
+        };
+    }
+
+    // What the signature is on the verified copy of a pending file, for the review that finishes it.
+    private SignatureState? PendingSignature(string config, SourceComponent file, string target)
+    {
+        if (FixtureReader is not null) return null;
+        var copy = new[] { CachePath(config, file), target + ".pending" }.FirstOrDefault(File.Exists);
+        return copy is null ? null : _policy.Describe(_signature.Check(copy));
     }
 
     public ReplicationPlan PlanReplication(string config, string destination, IReplicationSource source,
@@ -290,7 +303,8 @@ public sealed partial class DistributionService
                 }
                 else if (selected) blocker = $"Cannot safely replace {file}. {ex.Message}";
             }
-            items.Add(new(id, localLabel, offered?.ProductVersion ?? "Unavailable", action, selected));
+            items.Add(new(id, localLabel, offered?.ProductVersion ?? "Unavailable", action, selected,
+                offered is null ? null : (source as FolderSource)?.SignatureOf(id)));
         }
         // Replan without the held files.
         if (excluded is not null && chosen.Any(c => excluded.ContainsKey(c.Id)))
@@ -371,9 +385,11 @@ public sealed partial class DistributionService
         foreach (var file in intent.Components)
         {
             string installed = "Absent", action = "Replace";
+            SignatureState? signature = null;
             try
             {
                 var path = package.Target(file.Id);
+                signature = PendingSignature(config, file, path);
                 var actual = File.Exists(path) ? ReadInstalled(file.Id, path) : null;
                 installed = actual?.ProductVersion ?? "Absent";
                 action = BuildComparison.Compare(actual, file) switch
@@ -391,7 +407,7 @@ public sealed partial class DistributionService
                 installed = "Unrecognized or in use";
                 System.Diagnostics.Trace.TraceWarning("Cannot read the installed {0}. {1}", file.FileName, ex.Message);
             }
-            items.Add(new(file.Id, installed, file.ProductVersion, action, true));
+            items.Add(new(file.Id, installed, file.ProductVersion, action, true, signature));
         }
         System.Diagnostics.Trace.TraceInformation("Reviewing the pending update from {0}.", intent.Folder);
         return new(config, fingerprint, new FolderSource(intent.Folder, intent.Folders.Layout), intent, items, true, null, null);
