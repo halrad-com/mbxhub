@@ -320,6 +320,121 @@ public sealed class PeerLifecycleTests : IDisposable
         Assert.False(File.Exists(Config));
     }
 
+    private FolderSource Build(string name, string build)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(_dir, name)).FullName;
+        File.WriteAllText(Path.Combine(root, "mb_MBXHub.dll"), "hub:" + build);
+        File.WriteAllText(Path.Combine(root, "MBXHub.exe"), "shell:" + build);
+        var source = FolderSource.FromSelection(root);
+        _service.VerifyFolderFiles(source);
+        return source;
+    }
+
+    private async Task<ReplicationPlan> ReviewFolder(FolderSource source) =>
+        _service.PlanReplication(Config, Plugins, source, await source.ReadInventoryAsync(default), false, false,
+            null, false, false, new Dictionary<string, string>(source.Unavailable));
+
+    private void RecordInstall(ReplicationState record)
+    {
+        var state = new LocalState { TargetRoots = { ["musicbee-plugins"] = Plugins } };
+        state.Replication = record;
+        new StateStore(Config).Save(state);
+    }
+
+    [Fact]
+    public async Task A_folder_update_is_routine_only_after_an_install_from_that_folder_is_recorded()
+    {
+        File.WriteAllText(Target("hub"), "hub:A");
+        File.WriteAllText(Target("shell"), "shell:A");
+        var source = Build("Build", "B");
+        var first = await ReviewFolder(source);
+        Assert.All(first.Items.Where(item => item.Selected), item => Assert.Equal("Update", item.Action));
+        Assert.False(InstallerPresenter.CanApplyFromSummary(first, new StateStore(Config).Load()));
+
+        RecordInstall(first.Intent with
+        {
+            Components = [Record("hub", "A"), Record("shell", "A")],
+            Previous = new() { ["hub"] = null, ["shell"] = null }, Pending = false
+        });
+        Assert.True(InstallerPresenter.CanApplyFromSummary(await ReviewFolder(source), new StateStore(Config).Load()));
+        Assert.False(InstallerPresenter.CanApplyFromSummary(await ReviewFolder(Build("Other", "C")), new StateStore(Config).Load()));
+    }
+
+    private ReplicationPlan ReviewPeer(string address)
+    {
+        var hub = new DiscoveredHub(new Uri("http://" + address), "Studio", "test-hub", "0.5.5.5", null,
+            "Advertised", true, "Not advertised", null);
+        return _service.PlanReplication(Config, Plugins, new PeerSource(hub), _source.Inventory, false, false);
+    }
+
+    [Fact]
+    public async Task The_saved_hub_at_another_address_is_not_a_routine_update()
+    {
+        const string home = "192.168.50.10:8080";
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(Review())).ExitCode);
+        var store = new StateStore(Config);
+        var state = store.Load();
+        // A record written without an address still loads, and its Hub is reviewed once.
+        Assert.DoesNotContain("hubAddress", File.ReadAllText(Config));
+        Assert.Null(state.Replication!.HubAddress);
+        _source.Build = "B";
+        Assert.False(InstallerPresenter.IsRoutineUpdate(ReviewPeer(home), state.Replication));
+
+        state.Replication = state.Replication with { HubAddress = home };
+        store.Save(state);
+        var saved = store.Load().Replication!;
+        var update = ReviewPeer(home);
+        Assert.Equal(home, update.Intent.HubAddress);
+        Assert.True(InstallerPresenter.IsRoutineUpdate(update, saved));
+        Assert.False(InstallerPresenter.IsRoutineUpdate(ReviewPeer("192.168.50.99:8080"), saved));
+        Assert.False(InstallerPresenter.IsRoutineUpdate(ReviewPeer("192.168.50.10:9090"), saved));
+    }
+
+    [Fact]
+    public async Task A_pending_folder_record_is_shown_for_review_and_only_that_record_is_finished()
+    {
+        File.WriteAllText(Target("hub"), "hub:A");
+        File.WriteAllText(Target("shell"), "shell:A");
+        var source = Build("Build", "B");
+        RecordInstall((await ReviewFolder(source)).Intent);
+        var saved = new StateStore(Config).Load().Replication!;
+        Assert.True(saved.Pending);
+
+        var review = _service.ReviewPending(Config);
+        Assert.Equal(source.Root, review.Intent.Folder);
+        Assert.Equal(new[] { "hub", "shell" }, review.Items.Select(item => item.Id));
+        Assert.All(review.Items, item => Assert.True(item.Selected && item.Action == "Update"));
+
+        // Another program rewrites the record after the review.
+        RecordInstall(saved with { Folder = Build("Other", "B").Root });
+        await Assert.ThrowsAsync<IOException>(() => _service.ResumeReviewedAsync(Config, review.Intent));
+        Assert.Equal("hub:A", File.ReadAllText(Target("hub")));
+        Assert.Equal("shell:A", File.ReadAllText(Target("shell")));
+
+        RecordInstall(saved);
+        foreach (var file in saved.Components)
+        {
+            var cache = Directory.CreateDirectory(Path.Combine(Config + ".work", "replication", file.Sha256));
+            File.WriteAllText(Path.Combine(cache.FullName, file.FileName), file.Id + ":B");
+        }
+        Assert.Equal(0, (await _service.ResumeReviewedAsync(Config, review.Intent)).ExitCode);
+        Assert.Equal("hub:B", File.ReadAllText(Target("hub")));
+        Assert.Equal("shell:B", File.ReadAllText(Target("shell")));
+    }
+
+    [Fact]
+    public async Task A_reviewed_plan_finishes_its_own_pending_record()
+    {
+        await _service.ApplyReplicationAsync(Review());
+        _source.Build = "B";
+        var plan = Review();
+        using (File.Open(Target("shell"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Equal(20, (await _service.ApplyReplicationAsync(plan)).ExitCode);
+        _source.Offline = true;
+        Assert.Equal(0, (await _service.ResumeReviewedAsync(Config, plan.Intent)).ExitCode);
+        Assert.Equal("shell:B", File.ReadAllText(Target("shell")));
+    }
+
     [Fact]
     public void Unrecognized_files_block_adoption_and_older_offers_need_confirmation()
     {

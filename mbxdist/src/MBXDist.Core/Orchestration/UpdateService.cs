@@ -176,7 +176,14 @@ public sealed class UpdateService
                     if (VerifyFile(resource, source) is not null)
                     {
                         _log?.Invoke("Debug", $"download {manifest.Id} {resource.Url}");
-                        await _feed.DownloadToAsync(resource.Url, source, ct);
+                        // The feed may send no more than the manifest states. A longer body is refused while it arrives.
+                        try { await _feed.DownloadToAsync(resource.Url, source, resource.Size, ct); }
+                        catch (InvalidDataException)
+                        {
+                            _log?.Invoke("Warning", $"verification refused {manifest.Id}/{resource.Filename}: size mismatch");
+                            outcomes.Add(new(resource.Filename, target, null, "size mismatch", true));
+                            continue;
+                        }
                     }
                     else _log?.Invoke("Debug", $"reuse verified staging for {manifest.Id}/{resource.Filename}");
                 }

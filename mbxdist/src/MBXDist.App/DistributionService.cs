@@ -177,13 +177,25 @@ public sealed partial class DistributionService
                 var transport = _client(options.Feed);
                 try
                 {
-                    var result = await new SelfUpdater(transport, _signature, _policy).CheckAndStageAsync(AppInfo.Version, Path.Combine(working, "self"));
+                    var updater = new SelfUpdater(transport, _signature, _policy);
+                    var result = await updater.CheckAndStageAsync(AppInfo.Version, Path.Combine(working, "self"), ct);
                     Log("Debug", $"self-update: {result.Status}; {result.Error}");
                     if (result.Status == SelfUpdateStatus.VerifyFailed) throw new VerificationException(result.Error!);
                     if (result.Status == SelfUpdateStatus.Staged)
                     {
                         progress?.Report(new("Information", $"Updating MBXDist to {result.LatestVersion}..."));
-                        return new DistributionResult(await SelfSwap.RunAsync(result.StagedPath!, Environment.ProcessPath!, originalArgs.Concat(new[] { "--no-self-update" })), new { handedOff = true }, "", _channel, true);
+                        try
+                        {
+                            // The staged file is checked again while the swap holds it, so the file that starts is the one that passed.
+                            return new DistributionResult(await SelfSwap.RunAsync(result.StagedPath!, Environment.ProcessPath!,
+                                originalArgs.Concat(new[] { "--no-self-update" }),
+                                updater.Verify), new { handedOff = true }, "", _channel, true);
+                        }
+                        catch (VerificationException ex)
+                        {
+                            Log("Warning", $"self-update: refused; {ex.Message}");
+                            throw;
+                        }
                     }
                 }
                 finally { (transport as IDisposable)?.Dispose(); }

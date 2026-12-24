@@ -17,7 +17,11 @@ public sealed record StoreScanSummary(bool Ready, string? Source, long? ScannedT
 }
 
 public sealed record DiscoveredHub(Uri Endpoint, string Name, string? HubId, string RunningVersion, string? BuildId,
-    string Status, bool Advertised, string ScanStatus, StoreScanSummary? Scan, bool Conflict = false);
+    string Status, bool Advertised, string ScanStatus, StoreScanSummary? Scan, bool Conflict = false)
+{
+    /// <summary>The host and port this Hub answered from.</summary>
+    public string Address => $"{Endpoint.Host}:{Endpoint.Port}";
+}
 
 /// <summary>One bounded M-SEARCH, then independent capability, version and optional scan probes.</summary>
 public sealed class HubDiscovery

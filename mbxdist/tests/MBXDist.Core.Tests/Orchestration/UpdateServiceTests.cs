@@ -106,6 +106,44 @@ public class UpdateServiceTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_dir, "install", "mb.dll")));
     }
 
+    // A feed client that refuses a body longer than the limit it is given, and writes nothing.
+    private sealed class LimitedFeed(string content) : IFeedClient
+    {
+        public long? Limit { get; private set; }
+        public Task<string> GetTextAsync(string relativeUrl, CancellationToken ct = default) => Task.FromResult(content);
+        public Task DownloadToAsync(string relativeUrl, string destPath, CancellationToken ct = default)
+            => throw new InvalidOperationException("A package download must state its size.");
+        public async Task DownloadToAsync(string relativeUrl, string destPath, long maxBytes, CancellationToken ct = default)
+        {
+            Limit = maxBytes;
+            if (content.Length > maxBytes) throw new InvalidDataException("too large");
+            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+            await File.WriteAllTextAsync(destPath, content, ct);
+        }
+    }
+
+    [Theory]
+    [InlineData("COREBYTES", true)]
+    [InlineData("COREBYTES!", false)]
+    public async Task A_package_download_is_limited_to_the_size_the_manifest_states(string content, bool accepted)
+    {
+        var feed = new LimitedFeed(content);
+        var svc = new UpdateService(feed, new FakeSig(new SignatureResult(true, Thumb)),
+            new PinnedThumbprintPolicy(new[] { Thumb }), new Updater(), Path.Combine(_dir, "staging"),
+            new Dictionary<string, string> { ["plugins"] = Path.Combine(_dir, "install") });
+        var state = new LocalState();
+
+        var result = await svc.ApplyPackageAsync(Manifest(HashOf(content)), state, "t");
+
+        Assert.Equal(9, feed.Limit);
+        Assert.Equal(accepted, result.AllApplied);
+        if (accepted) return;
+        Assert.Equal("size mismatch", result.Resources[0].Error);
+        Assert.True(result.Resources[0].VerificationFailed);
+        Assert.False(File.Exists(Path.Combine(_dir, "install", "mb.dll")));
+        Assert.Empty(Directory.GetFiles(_dir, "*", SearchOption.AllDirectories));
+    }
+
     private Manifest ThirdPartyManifest(string sha) => new()
     {
         Id = "halrad.mbxhub.truedat.dependencies.ffmpeg",

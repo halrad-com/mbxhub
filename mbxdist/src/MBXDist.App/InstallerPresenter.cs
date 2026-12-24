@@ -21,12 +21,27 @@ public sealed class InstallerPresenter
         return requested is null && releases.Channels.Count == 0 ? Internal : null;
     }
 
-    public static DiscoveredHub? PreferredHub(IEnumerable<DiscoveredHub> hubs, string? id)
+    public static DiscoveredHub? PreferredHub(IEnumerable<DiscoveredHub> hubs, string? id, ReplicationState? saved = null)
     {
         if (string.IsNullOrWhiteSpace(id)) return null;
         var matches = hubs.Where(h => string.Equals(h.HubId, id, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        return matches.Length == 1 && !matches[0].Conflict ? matches[0] : null;
+        if (matches.Length != 1 || matches[0].Conflict) return null;
+        // Any device can state the saved Hub's ID. One that answers from another address than
+        // the last installation is left for the user to select.
+        if (saved?.HubAddress is { } address && string.Equals(saved.HubId, id, StringComparison.OrdinalIgnoreCase)
+            && address != matches[0].Address)
+        {
+            System.Diagnostics.Trace.TraceInformation("Hub {0} answered from {1}, not {2}. It is not selected automatically.",
+                id, matches[0].Address, address);
+            return null;
+        }
+        return matches[0];
     }
+
+    // An elevated run shares its state file with programs that are not elevated, so a pending
+    // folder record is shown for review before its files are placed.
+    public static bool ResumeNeedsReview(ReplicationState? saved, bool elevated) =>
+        elevated && saved is { Pending: true, Folder: not null };
 
     public static bool VisibleHub(DiscoveredHub hub, bool sharingOnly) => !sharingOnly || hub.Advertised;
 
@@ -91,8 +106,9 @@ public sealed class InstallerPresenter
     internal static bool CanUpdateDirectly(ReplicationPlan plan, LocalState state) =>
         InstallerPreferences.StateKey(state) == plan.Fingerprint && IsRoutineUpdate(plan, state.Replication);
 
-    // The folder comparison has verified both files. A first update of an existing installation
-    // needs no extra prompt when every replacement is strictly newer and no target is moving.
+    // The folder comparison has verified both files. An update needs no extra prompt when this
+    // folder was the source of the recorded installation, every replacement is strictly newer
+    // and no target is moving. A folder with no recorded installation is reviewed first.
     internal static bool CanApplyFromSummary(ReplicationPlan plan, LocalState state)
     {
         if (CanUpdateDirectly(plan, state)) return true;
@@ -100,10 +116,14 @@ public sealed class InstallerPresenter
             || state.Replication?.Pending == true || state.Packages.Count != 0 && state.Replication is null
             || InstallerPreferences.StateKey(state) != plan.Fingerprint) return false;
         var next = plan.Intent;
-        if (state.Replication is { } saved &&
-            (!string.Equals(saved.Folder, next.Folder, StringComparison.OrdinalIgnoreCase)
-            || next.Components.Any(file => !string.Equals(saved.FolderFor(file.Id), next.FolderFor(file.Id),
-                StringComparison.OrdinalIgnoreCase)))) return false;
+        if (state.Replication is not { } saved
+            || !string.Equals(saved.Folder, next.Folder, StringComparison.OrdinalIgnoreCase))
+        {
+            System.Diagnostics.Trace.TraceInformation("Review required. No installation is recorded from {0}.", next.Folder);
+            return false;
+        }
+        if (next.Components.Any(file => !string.Equals(saved.FolderFor(file.Id), next.FolderFor(file.Id),
+            StringComparison.OrdinalIgnoreCase))) return false;
         var selected = plan.Items.Where(item => item.Selected);
         return selected.Any(item => item.Action.StartsWith("Update", StringComparison.Ordinal))
             && selected.All(item => item.Action is "Update" or "Update (locked)" or "Up to date");
@@ -131,6 +151,13 @@ public sealed class InstallerPresenter
             || saved.TrueDat != next.TrueDat || saved.DiffyCat != next.DiffyCat
             || saved.Cast != next.Cast || saved.Go != next.Go || saved.Components.Count != next.Components.Count)
             return false;
+        // The saved Hub at an address it was not installed from is reviewed like a new source.
+        if (saved.HubAddress != next.HubAddress)
+        {
+            System.Diagnostics.Trace.TraceInformation("Review required. Hub {0} was last installed from {1} and now answers from {2}.",
+                next.HubId, saved.HubAddress ?? "an unrecorded address", next.HubAddress);
+            return false;
+        }
 
         bool newer = false;
         foreach (var file in next.Components)

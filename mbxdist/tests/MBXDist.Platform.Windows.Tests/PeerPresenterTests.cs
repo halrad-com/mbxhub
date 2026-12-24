@@ -71,6 +71,30 @@ public sealed class PeerPresenterTests
     }
 
     [Fact]
+    public void The_saved_hub_is_not_selected_automatically_at_another_address()
+    {
+        var saved = new ReplicationState("a", null, "ATOM", @"C:\MusicBee\Plugins", false, false, "snapshot", [], new(), false)
+        { HubAddress = "192.0.2.10:8080" };
+        Assert.Equal("192.0.2.10:8080", Atom.Address);
+        Assert.Same(Atom, InstallerPresenter.PreferredHub([Atom], "a", saved));
+        Assert.Null(InstallerPresenter.PreferredHub([Atom with { Endpoint = new Uri("http://192.0.2.77:8080") }], "a", saved));
+        Assert.Null(InstallerPresenter.PreferredHub([Atom with { Endpoint = new Uri("http://192.0.2.10:8081") }], "a", saved));
+        // A record saved without an address has nothing to compare. Its offer is still reviewed before installing.
+        Assert.Same(Atom, InstallerPresenter.PreferredHub([Atom], "a", saved with { HubAddress = null }));
+    }
+
+    [Fact]
+    public void Only_an_elevated_run_reviews_a_pending_folder_record_before_finishing_it()
+    {
+        var folder = new ReplicationState(null, @"\\host\build", "build", @"C:\MusicBee\Plugins", false, false, "snapshot", [], new(), true);
+        Assert.True(InstallerPresenter.ResumeNeedsReview(folder, elevated: true));
+        Assert.False(InstallerPresenter.ResumeNeedsReview(folder, elevated: false));
+        Assert.False(InstallerPresenter.ResumeNeedsReview(folder with { Pending = false }, elevated: true));
+        Assert.False(InstallerPresenter.ResumeNeedsReview(folder with { HubId = "a", Folder = null }, elevated: true));
+        Assert.False(InstallerPresenter.ResumeNeedsReview(null, elevated: true));
+    }
+
+    [Fact]
     public void Canceled_browse_preserves_the_source_and_destination()
     {
         var presenter = new InstallerPresenter();

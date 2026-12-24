@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using MBXDist.Core.Net;
 using MBXDist.Core.Verify;
 using MBXDist.Core.Versioning;
@@ -8,31 +9,66 @@ public enum SelfUpdateStatus
 {
     UpToDate,       // marker version <= running version
     Staged,         // newer MBXDist downloaded + verified, ready to swap
-    VerifyFailed,   // newer MBXDist downloaded but signature/thumbprint rejected — fail closed
+    VerifyFailed,   // newer MBXDist downloaded but its signature or identity was rejected — fail closed
     CheckFailed     // marker unreachable/unreadable — proceed with the running version
 }
 
 public sealed record SelfUpdateResult(SelfUpdateStatus Status, string? LatestVersion, string? StagedPath, string? Error);
 
+/// <summary>The program a file names itself as in its version resource.</summary>
+public sealed record ClientIdentity(string? Product, string? OriginalFilename);
+
 /// <summary>Self-update check-and-stage: read the well-known version marker, and if it names a newer
-/// version, download that signed MBXDist and verify it (Authenticode + pinned thumbprint) before
-/// reporting it staged. The actual swap + re-exec is the caller's job (process-level, not testable here).
+/// version, download that signed MBXDist and verify it (Authenticode + pinned thumbprint, then that the
+/// file names itself as MBXDist) before reporting it staged. The actual swap + re-exec
+/// is the caller's job (process-level, not testable here).
 /// A missing/unreachable marker is CheckFailed, not fatal — the running version proceeds.</summary>
 public sealed class SelfUpdater
 {
     public const string DefaultMarkerUrl = "mbxdist/latest.txt";
 
+    /// <summary>The largest client that is downloaded. It bounds the disk space one feed response can fill.
+    /// A real client is a few megabytes.</summary>
+    public const long MaxClientBytes = 64L * 1024 * 1024;
+
+    /// <summary>The product name and original file name in the version resource of every MBXDist client.</summary>
+    public const string Product = "mbxdist";
+    public const string OriginalFilename = "mbxdist.dll";
+
     private readonly IFeedClient _feed;
     private readonly ISignatureCheck _sig;
     private readonly PinnedThumbprintPolicy _policy;
     private readonly string _markerUrl;
+    private readonly Func<string, ClientIdentity> _identity;
 
-    public SelfUpdater(IFeedClient feed, ISignatureCheck sig, PinnedThumbprintPolicy policy, string markerUrl = DefaultMarkerUrl)
+    // Tests supply the identity of a fixture file that has no version resource.
+    public SelfUpdater(IFeedClient feed, ISignatureCheck sig, PinnedThumbprintPolicy policy, string markerUrl = DefaultMarkerUrl,
+        Func<string, ClientIdentity>? identity = null)
     {
         _feed = feed;
         _sig = sig;
         _policy = policy;
         _markerUrl = markerUrl;
+        _identity = identity ?? ReadIdentity;
+    }
+
+    private static ClientIdentity ReadIdentity(string path)
+    {
+        var info = FileVersionInfo.GetVersionInfo(path);
+        return new(info.ProductName, info.OriginalFilename);
+    }
+
+    /// <summary>Check a downloaded client before it may replace the running one. A pinned signature is not
+    /// enough: every HALRAD program carries one. The file must also name itself as MBXDist.
+    /// Returns null, or the reason it is refused.</summary>
+    public string? Verify(string path)
+    {
+        if (!_policy.IsAcceptable(_sig.Check(path)))
+            return "downloaded mbxdist failed signature/thumbprint verification";
+        var found = _identity(path);
+        if (found.Product != Product || found.OriginalFilename != OriginalFilename)
+            return "downloaded file is not mbxdist";
+        return null;
     }
 
     public async Task<SelfUpdateResult> CheckAndStageAsync(string currentVersion, string stagingDir, CancellationToken ct = default)
@@ -42,6 +78,7 @@ public sealed class SelfUpdater
         {
             latest = await _feed.GetTextAsync(_markerUrl, ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             return new SelfUpdateResult(SelfUpdateStatus.CheckFailed, null, null, ex.Message);
@@ -60,17 +97,22 @@ public sealed class SelfUpdater
         var staged = Path.Combine(stagingDir, "mbxdist-" + latest + ".exe");
         try
         {
-            await _feed.DownloadToAsync($"mbxdist/{latest}/mbxdist.exe", staged, ct);
+            await _feed.DownloadToAsync($"mbxdist/{latest}/mbxdist.exe", staged, MaxClientBytes, ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             return new SelfUpdateResult(SelfUpdateStatus.CheckFailed, latest, null, ex.Message);
         }
 
-        if (!_policy.IsAcceptable(_sig.Check(staged)))
+        string? refused;
+        try { refused = Verify(staged); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { refused = ex.Message; }
+        if (refused is not null)
         {
+            Trace.TraceWarning("Discarded the downloaded client {0}. {1}", latest, refused);
             try { File.Delete(staged); } catch { /* best effort */ }
-            return new SelfUpdateResult(SelfUpdateStatus.VerifyFailed, latest, null, "downloaded mbxdist failed signature/thumbprint verification");
+            return new SelfUpdateResult(SelfUpdateStatus.VerifyFailed, latest, null, refused);
         }
 
         return new SelfUpdateResult(SelfUpdateStatus.Staged, latest, staged, null);

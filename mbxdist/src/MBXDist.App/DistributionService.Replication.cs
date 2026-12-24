@@ -168,7 +168,7 @@ public sealed partial class DistributionService
         var chosen = inventory.Components.Where(c => Wanted(c.Id)).ToList();
         var before = new Dictionary<string, string?>();
         var intent = new ReplicationState(hubId, folder, inventory.Name, root, cast, go, inventory.SnapshotId, chosen, before, true)
-        { Folders = folders, TrueDat = trueDat, DiffyCat = diffyCat };
+        { Folders = folders, TrueDat = trueDat, DiffyCat = diffyCat, HubAddress = (source as PeerSource)?.Hub.Address };
         if (excluded is not null)
         {
             // Check each destination before admitting the file into the operation.
@@ -352,6 +352,58 @@ public sealed partial class DistributionService
     public Task<DistributionResult> ResumeReplicationAsync(string config, IProgress<InstallProgress>? progress = null,
         CancellationToken ct = default) => ReplicateAsync(config, null, progress, ct);
 
+    // Finish the pending record only if it is still the one the user reviewed.
+    internal Task<DistributionResult> ResumeReviewedAsync(string config, ReplicationState reviewed,
+        IProgress<InstallProgress>? progress = null, CancellationToken ct = default)
+        => ReplicateAsync(config, null, progress, ct, reviewed);
+
+    // The pending folder record as a plan, so the window can show its source and targets before finishing it.
+    internal ReplicationPlan ReviewPending(string config)
+    {
+        var fingerprint = Fingerprint(config);
+        if (new StateStore(config).Load().Replication is not { Pending: true, Folder: not null } intent)
+            throw new InvalidOperationException("No local operation to resume.");
+        var package = new ReplicationPackage(intent);
+        var items = new List<ReplicationItem>();
+        foreach (var file in intent.Components)
+        {
+            string installed = "Absent", action = "Replace";
+            try
+            {
+                var path = package.Target(file.Id);
+                var actual = File.Exists(path) ? ReadInstalled(file.Id, path) : null;
+                installed = actual?.ProductVersion ?? "Absent";
+                action = BuildComparison.Compare(actual, file) switch
+                {
+                    BuildChange.Absent => "Install",
+                    BuildChange.Identical => "Up to date",
+                    BuildChange.Newer => "Update",
+                    BuildChange.Older => "Downgrade",
+                    BuildChange.Conflict => "Conflicting build",
+                    _ => "Replace"
+                };
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                installed = "Unrecognized or in use";
+                System.Diagnostics.Trace.TraceWarning("Cannot read the installed {0}. {1}", file.FileName, ex.Message);
+            }
+            items.Add(new(file.Id, installed, file.ProductVersion, action, true));
+        }
+        System.Diagnostics.Trace.TraceInformation("Reviewing the pending update from {0}.", intent.Folder);
+        return new(config, fingerprint, new FolderSource(intent.Folder, intent.Folders.Layout), intent, items, true, null, null);
+    }
+
+    // Every field a resume acts on. Only Pending differs between a reviewed plan and its saved record.
+    private static bool SameRecord(ReplicationState saved, ReplicationState reviewed) =>
+        saved.HubId == reviewed.HubId && saved.HubAddress == reviewed.HubAddress && saved.Folder == reviewed.Folder
+        && saved.Name == reviewed.Name && saved.Destination == reviewed.Destination && saved.SnapshotId == reviewed.SnapshotId
+        && saved.Cast == reviewed.Cast && saved.Go == reviewed.Go && saved.TrueDat == reviewed.TrueDat && saved.DiffyCat == reviewed.DiffyCat
+        && saved.Components.SequenceEqual(reviewed.Components) && saved.Previous.Count == reviewed.Previous.Count
+        && saved.Previous.All(old => reviewed.Previous.TryGetValue(old.Key, out var hash) && hash == old.Value)
+        && (saved.Folders with { Layout = null }) == (reviewed.Folders with { Layout = null })
+        && (saved.Folders.Layout ?? InstallManifest.Default).SameLayout(reviewed.Folders.Layout ?? InstallManifest.Default);
+
     private static async Task<IReplicationSource> FindRecordedSource(ReplicationState intent, CancellationToken ct)
     {
         if (intent.Folder is not null) return new FolderSource(intent.Folder, intent.Folders.Layout)
@@ -399,7 +451,7 @@ public sealed partial class DistributionService
     }
 
     private async Task<DistributionResult> ReplicateAsync(string config, ReplicationPlan? plan,
-        IProgress<InstallProgress>? progress, CancellationToken ct)
+        IProgress<InstallProgress>? progress, CancellationToken ct, ReplicationState? reviewed = null)
     {
         var store = new StateStore(config);
         using var configLock = store.AcquireLock();
@@ -407,6 +459,13 @@ public sealed partial class DistributionService
         if (plan is not null && Fingerprint(config) != plan.Fingerprint)
             throw new IOException("Installation state changed. Review it again.");
         var intent = plan?.Intent ?? state.Replication ?? throw new InvalidOperationException("No local operation to resume.");
+        // The state file can be rewritten between a review and the resume that follows it.
+        if (reviewed is not null && !SameRecord(intent, reviewed))
+        {
+            const string changed = "Installation state changed. Review it again.";
+            LogReplication(config, progress, "Warning", changed);
+            throw new IOException(changed);
+        }
         var package = new ReplicationPackage(intent);
         CheckOwnership(state, intent, package);
         string PathOf(SourceComponent file) => package.Target(file.Id);

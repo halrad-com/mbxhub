@@ -16,11 +16,17 @@ public class SelfUpdaterTests : IDisposable
         public bool ThrowOnDownload { get; set; }
         public Task<string> GetTextAsync(string relativeUrl, CancellationToken ct = default)
             => ThrowOnMarker ? throw new HttpRequestException("offline") : Task.FromResult(Marker ?? "");
+        public long? Limit { get; private set; }
         public async Task DownloadToAsync(string relativeUrl, string destPath, CancellationToken ct = default)
         {
             if (ThrowOnDownload) throw new HttpRequestException("download failed");
             Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
             await File.WriteAllTextAsync(destPath, "NEWEXE", ct);
+        }
+        public Task DownloadToAsync(string relativeUrl, string destPath, long maxBytes, CancellationToken ct = default)
+        {
+            Limit = maxBytes;
+            return DownloadToAsync(relativeUrl, destPath, ct);
         }
     }
 
@@ -30,8 +36,10 @@ public class SelfUpdaterTests : IDisposable
         public SignatureResult Check(string filePath) => Result;
     }
 
-    private SelfUpdater Make(FakeFeed feed, FakeSig? sig = null)
-        => new(feed, sig ?? new FakeSig(), new PinnedThumbprintPolicy(new[] { Thumb }));
+    // The staged fixture is text. Each test states what its version resource would say.
+    private SelfUpdater Make(FakeFeed feed, FakeSig? sig = null, ClientIdentity? identity = null)
+        => new(feed, sig ?? new FakeSig(), new PinnedThumbprintPolicy(new[] { Thumb }),
+            identity: _ => identity ?? new(SelfUpdater.Product, SelfUpdater.OriginalFilename));
 
     [Fact]
     public async Task Marker_equal_or_older_is_up_to_date()
@@ -60,6 +68,29 @@ public class SelfUpdaterTests : IDisposable
         Assert.Equal(SelfUpdateStatus.VerifyFailed, r.Status);
         Assert.Null(r.StagedPath);
         Assert.Empty(Directory.Exists(_dir) ? Directory.GetFiles(_dir) : Array.Empty<string>());
+    }
+
+    [Fact]
+    public async Task A_signed_file_that_is_not_mbxdist_is_discarded()
+    {
+        foreach (var other in new[] { new ClientIdentity("MBXHub", "MBXHub.dll"),
+            new ClientIdentity(SelfUpdater.Product, "mbxdist.exe"), new ClientIdentity("MBXHub", SelfUpdater.OriginalFilename),
+            new ClientIdentity(null, null) })
+        {
+            var r = await Make(new FakeFeed { Marker = "0.2.0" }, identity: other).CheckAndStageAsync("0.1.0", _dir);
+            Assert.Equal(SelfUpdateStatus.VerifyFailed, r.Status);
+            Assert.Null(r.StagedPath);
+            Assert.Contains("not mbxdist", r.Error);
+            Assert.Empty(Directory.GetFiles(_dir));
+        }
+    }
+
+    [Fact]
+    public async Task The_client_download_is_limited()
+    {
+        var feed = new FakeFeed { Marker = "0.2.0" };
+        await Make(feed).CheckAndStageAsync("0.1.0", _dir);
+        Assert.Equal(SelfUpdater.MaxClientBytes, feed.Limit);
     }
 
     [Fact]

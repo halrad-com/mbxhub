@@ -101,6 +101,65 @@ public class LifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task Handoff_checks_the_staged_client_while_no_other_process_can_change_it()
+    {
+        var command = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+        File.Copy(command, At("old.exe")); File.Copy(command, At("next.exe"));
+        bool held = false;
+        string? Check(string path)
+        {
+            Assert.Throws<IOException>(() => File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite).Dispose());
+            Assert.Throws<IOException>(() => File.Move(path, path + ".moved"));
+            held = true;
+            return null;
+        }
+        Assert.Equal(30, await SelfSwap.RunAsync(At("next.exe"), At("old.exe"), new[] { "/c", "exit 30" }, Check));
+        Assert.True(held);
+        Assert.Equal(Sha256.OfFile(At("next.exe")), Sha256.OfFile(At("old.exe")));
+    }
+
+    [Fact]
+    public async Task A_refused_staged_client_is_discarded_and_the_running_one_stays()
+    {
+        var command = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+        File.Copy(command, At("old.exe")); File.WriteAllText(At("next.exe"), "another program");
+        var hash = Sha256.OfFile(At("old.exe"));
+        var error = await Assert.ThrowsAsync<VerificationException>(() =>
+            SelfSwap.RunAsync(At("next.exe"), At("old.exe"), Array.Empty<string>(), _ => "refused"));
+        Assert.Equal("refused", error.Message);
+        Assert.Equal(hash, Sha256.OfFile(At("old.exe")));
+        Assert.Equal(new[] { At("old.exe") }, Directory.GetFiles(_dir));
+    }
+
+    private sealed class Trusted : ISignatureCheck { public SignatureResult Check(string path) => new(true, "AABBCCDDEE"); }
+    private sealed class ClientFeed(string marker, string client) : IFeedClient
+    {
+        public Task<string> GetTextAsync(string url, CancellationToken ct = default) => Task.FromResult(marker);
+        public Task DownloadToAsync(string url, string path, CancellationToken ct = default)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.Copy(client, path); return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task A_built_client_is_accepted_when_its_file_version_is_not_the_markers()
+    {
+        // The client built beside these tests carries the same version resource as a published one.
+        var built = Path.Combine(AppContext.BaseDirectory, "mbxdist.exe");
+        var own = System.Diagnostics.FileVersionInfo.GetVersionInfo(built);
+        var marker = $"{own.FileMajorPart + 1}.0.0";
+        var updater = new SelfUpdater(new ClientFeed(marker, built), new Trusted(), new PinnedThumbprintPolicy(new[] { "AABBCCDDEE" }));
+
+        var result = await updater.CheckAndStageAsync("0.1.0", At("self"));
+
+        Assert.Equal(SelfUpdateStatus.Staged, result.Status);
+        Assert.Equal(marker, result.LatestVersion);
+        Assert.Equal(Sha256.OfFile(built), Sha256.OfFile(result.StagedPath!));
+        // Another signed program is still refused by what its own version resource says.
+        Assert.NotNull(updater.Verify(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe")));
+    }
+
+    [Fact]
     public void Overlapping_state_operations_are_refused()
     {
         var store = Store(); using var held = store.AcquireLock();

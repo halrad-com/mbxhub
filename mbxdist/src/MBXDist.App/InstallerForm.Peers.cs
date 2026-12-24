@@ -195,7 +195,7 @@ public sealed partial class InstallerForm
             _found.Clear();
             foreach (var hub in hubs) _found.Add(hub.Endpoint, hub);
             // Only the final scan can tell whether two addresses claim the same preferred ID.
-            DrawHubs(InstallerPresenter.PreferredHub(hubs, _preferredHubId));
+            DrawHubs(InstallerPresenter.PreferredHub(hubs, _preferredHubId, _state.Replication));
         }
         catch (Exception ex)
         {
@@ -711,14 +711,15 @@ public sealed partial class InstallerForm
         return omitted;
     }
 
-    private bool ConfirmReplication(ReplicationPlan plan)
+    // Finishing a pending record shows the same review without the hint that points back to Finish update.
+    private bool ConfirmReplication(ReplicationPlan plan, bool finishing = false)
     {
         var source = plan.Source is PeerSource peer ? $"{peer.Hub.Name} ({Address(peer.Hub)})" : plan.Intent.Folder;
         var lines = plan.Items.Where(item => item.Selected).Select(item =>
             $"{item.Action}   {Path.Combine(plan.Intent.FolderFor(item.Id), SourceComponent.FileNameFor(item.Id))}\n{BuildLabel(item.Installed)} → {BuildLabel(item.Offered)}");
         string text = $"Source — copy from {source}\nInstall to the following locations\n\n{string.Join("\n\n", lines)}";
         if (plan.Warning is not null) text += "\n\n" + plan.Warning;
-        if (_state.Replication?.Pending == true) text += "\n\nTo finish the saved build instead, choose No and click Finish update.";
+        if (!finishing && _state.Replication?.Pending == true) text += "\n\nTo finish the saved build instead, choose No and click Finish update.";
         return MessageBox.Show(this, text + "\n\nInstall these files?", "Review MBXHub files",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }

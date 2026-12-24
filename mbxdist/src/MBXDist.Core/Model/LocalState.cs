@@ -22,6 +22,9 @@ public sealed record ReplicationState(string? HubId, string? Folder, string Name
     public ComponentFolders Folders { get; init; } = new();
     public bool TrueDat { get; init; }
     public bool DiffyCat { get; init; }
+    // The host and port the Hub answered from when this build was reviewed. Null for a folder
+    // and for a record saved without one.
+    public string? HubAddress { get; init; }
     public string FolderFor(string id) => Folders.For(Destination, id);
 }
 

@@ -54,6 +54,7 @@ public sealed partial class InstallerForm : Form
     private LocalState _state = new();
     private InstallPlan? _plan;
     private CancellationTokenSource? _reviewCancellation;
+    private static readonly bool Elevated = Environment.IsPrivilegedProcess;
     private bool _loaded;
 
     private static Color Shade(Color light, Color dark) => Application.IsDarkModeEnabled ? dark : light;
@@ -582,7 +583,10 @@ public sealed partial class InstallerForm : Form
             if (saved is not { Pending: true } || saved.SnapshotId != intent!.SnapshotId
                 || !SameFolder(saved.Destination, destination))
                 throw new InvalidOperationException("The pending update changed. Refresh before updating.");
-            return await _service.ResumeReplicationAsync(_config, progress);
+            // An elevated run finishes only the folder record that was reviewed in this window.
+            return InstallerPresenter.ResumeNeedsReview(saved, Elevated)
+                ? await _service.ResumeReviewedAsync(_config, intent!, progress)
+                : await _service.ResumeReplicationAsync(_config, progress);
         });
 
         return await MusicBeeRestart.FinishAsync(this, destination, pending, Finish, text => _status.Text = text);
@@ -592,6 +596,7 @@ public sealed partial class InstallerForm : Form
     {
         var published = _plan;
         var local = _replication;
+        ReplicationState? reviewed = null;
         if (_presenter.Busy) return;
         if (operation == Operation.Apply)
         {
@@ -608,7 +613,19 @@ public sealed partial class InstallerForm : Form
             if (_state.Replication is not { } saved) return;
             if (operation == Operation.Resume)
             {
-                if (!saved.Pending || !_presenter.TryBeginApply(resumePending: true)) return;
+                if (!saved.Pending) return;
+                if (InstallerPresenter.ResumeNeedsReview(saved, Elevated))
+                {
+                    System.Diagnostics.Trace.TraceInformation("Elevated. Reviewing the pending folder update before finishing it.");
+                    try
+                    {
+                        var pending = _service.ReviewPending(_config);
+                        if (!ConfirmReplication(pending, finishing: true)) return;
+                        reviewed = pending.Intent;
+                    }
+                    catch (Exception ex) { _status.Text = ex.Message; return; }
+                }
+                if (!_presenter.TryBeginApply(resumePending: true)) return;
             }
             else if (!_presenter.TryBeginOperation()) return;
         }
@@ -627,6 +644,7 @@ public sealed partial class InstallerForm : Form
             var progress = new Progress<InstallProgress>(p => { if (_presenter.Busy) _status.Text = p.Message; });
             var result = await Task.Run(() => operation switch
             {
+                Operation.Resume when reviewed is not null => _service.ResumeReviewedAsync(_config, reviewed, progress),
                 Operation.Resume => _service.ResumeReplicationAsync(_config, progress),
                 Operation.Verify => _service.RunAsync(CliOptions.Parse(["verify", "--config", _config, "--no-self-update"]), [], progress),
                 _ when local is not null => _service.ApplyReplicationAsync(local, progress),
@@ -634,7 +652,7 @@ public sealed partial class InstallerForm : Form
             });
             if (result.ExitCode == 20 && !result.HandedOff && operation != Operation.Verify)
             {
-                result = await OfferRestartAsync(result, published, local?.Intent ?? _state.Replication, progress);
+                result = await OfferRestartAsync(result, published, local?.Intent ?? reviewed ?? _state.Replication, progress);
                 if (result.ExitCode == 20) pendingMessage = result.Text;
             }
             handedOff = result.HandedOff;

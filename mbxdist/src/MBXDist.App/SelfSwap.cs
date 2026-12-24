@@ -1,28 +1,63 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 namespace MBXDist.App;
 
-/// <summary>Process handoff for an already verified standalone client. The caller owns signature verification.</summary>
+/// <summary>Process handoff to a staged standalone client. The staged file is held against writers while the
+/// caller's check runs on it, and the file that is started is checked to be a copy of those same bytes.</summary>
 public static class SelfSwap
 {
-    public static async Task<int> RunAsync(string stagedPath, string ownPath, IEnumerable<string> arguments)
+    /// <param name="verify">Checks the staged file while no other process can change it. Returns null, or the reason it is refused.</param>
+    public static async Task<int> RunAsync(string stagedPath, string ownPath, IEnumerable<string> arguments,
+        Func<string, string?>? verify = null)
     {
         var next = ownPath + ".new." + Guid.NewGuid().ToString("N");
         var old = ownPath + ".old." + Guid.NewGuid().ToString("N");
         bool moved = false, started = false;
         try
         {
-            // Prepare on the installation volume before moving the running executable.
+            string verified;
+            string? refused;
+            // While this handle is open no other process can write to, replace or delete the staged file.
             using (var source = new FileStream(stagedPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (var dest = new FileStream(next, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            { await source.CopyToAsync(dest); dest.Flush(true); }
+            {
+                verified = Convert.ToHexString(await SHA256.HashDataAsync(source));
+                refused = verify?.Invoke(stagedPath);
+                if (refused is null)
+                {
+                    source.Position = 0;
+                    // Prepare on the installation volume before moving the running executable.
+                    using var dest = new FileStream(next, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    await source.CopyToAsync(dest); dest.Flush(true);
+                }
+            }
+            if (refused is not null)
+            {
+                Trace.TraceWarning("Discarded the staged client. {0}", refused);
+                TryDelete(stagedPath);
+                throw new VerificationException(refused);
+            }
             File.Move(ownPath, old); moved = true;
             File.Move(next, ownPath);
-            var start = new ProcessStartInfo(ownPath) { UseShellExecute = false };
-            foreach (var argument in arguments) start.ArgumentList.Add(argument);
-            using var child = Process.Start(start) ?? throw new IOException("replacement process could not start");
-            started = true;
-            await child.WaitForExitAsync();
-            return child.ExitCode;
+            Process child;
+            // Hold the placed file against writers from its check until the new process has started from it.
+            using (var placed = new FileStream(ownPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (Convert.ToHexString(await SHA256.HashDataAsync(placed)) != verified)
+                {
+                    Trace.TraceWarning("The client placed at {0} is not the verified copy.", ownPath);
+                    throw new VerificationException("replacement client changed before it could start");
+                }
+                var start = new ProcessStartInfo(ownPath) { UseShellExecute = false };
+                foreach (var argument in arguments) start.ArgumentList.Add(argument);
+                child = Process.Start(start) ?? throw new IOException("replacement process could not start");
+                started = true;
+            }
+            using (child)
+            {
+                Trace.TraceInformation("Started the verified client {0}.", verified);
+                await child.WaitForExitAsync();
+                return child.ExitCode;
+            }
         }
         catch
         {
