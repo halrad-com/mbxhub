@@ -56,9 +56,18 @@ public sealed partial class DistributionService
             {
                 if (options.Words.Any(id => id != CoreId))
                     throw new ArgumentException("Verify or repair the recorded replication as a unit.");
-                return options.Verb == "verify" || options.DryRun
-                    ? InspectReplication(options.Config, state, local, options.DryRun)
-                    : await ResumeReplicationAsync(options.Config, progress, ct);
+                if (options.Verb == "verify" || options.DryRun)
+                    return InspectReplication(options.Config, state, local, options.DryRun);
+                // An elevated run shares its state file with programs that are not elevated. A command has no
+                // review to show the pending folder record in, so it does not place that record's files.
+                if (InstallerPresenter.ResumeNeedsReview(local, Elevated))
+                {
+                    const string refused = "This run has administrator rights and the pending update comes from a folder, so repair does not finish it. Open MBXDist, review the update and click Finish update, or run repair without administrator rights.";
+                    progress?.Report(new("Warning", refused));
+                    System.Diagnostics.Trace.TraceWarning("Elevated repair refused. The pending update is from {0}.", local.Folder);
+                    throw new InvalidOperationException(refused);
+                }
+                return await ResumeReplicationAsync(options.Config, progress, ct);
             }
             GuardLocalSource(options, local);
         }

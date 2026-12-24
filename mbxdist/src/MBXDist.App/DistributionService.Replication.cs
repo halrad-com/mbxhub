@@ -17,6 +17,9 @@ public sealed partial class DistributionService
     // Tests supply fixture identities without requiring the signing token.
     internal Func<string, string, SourceComponent>? FixtureReader { private get; init; }
 
+    // Whether this run has administrator rights. Tests set it; nothing else does.
+    internal bool Elevated { private get; init; } = Environment.IsPrivilegedProcess;
+
     // Files from another Hub must be signed. Files from the user's own folder are taken as they are.
     private SourceComponent Read(string id, string path, ReplicationState intent) => Read(id, path, intent.Folder is not null, false);
 

@@ -423,6 +423,41 @@ public sealed class PeerLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task An_elevated_repair_does_not_finish_a_pending_folder_record()
+    {
+        File.WriteAllText(Target("hub"), "hub:A");
+        File.WriteAllText(Target("shell"), "shell:A");
+        RecordInstall((await ReviewFolder(Build("Build", "B"))).Intent);
+        var saved = new StateStore(Config).Load().Replication!;
+        foreach (var file in saved.Components)
+        {
+            var cache = Directory.CreateDirectory(Path.Combine(Config + ".work", "replication", file.Sha256));
+            File.WriteAllText(Path.Combine(cache.FullName, file.FileName), file.Id + ":B");
+        }
+        var elevated = new DistributionService(new ReleaseIndex(), new NoWindowsTrust(), new PinnedThumbprintPolicy([]),
+            _ => throw new InvalidOperationException("No public network calls expected."))
+        { FixtureReader = Inspect, Elevated = true };
+        string[] repair = ["repair", "--config", Config, "--no-self-update"];
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => elevated.RunAsync(CliOptions.Parse(repair), repair));
+        Assert.Contains("Finish update", refused.Message);
+        Assert.Equal("hub:A", File.ReadAllText(Target("hub")));
+        Assert.Equal("shell:A", File.ReadAllText(Target("shell")));
+        Assert.True(new StateStore(Config).Load().Replication!.Pending);
+
+        // What the record would do can still be read, and a run that is not elevated finishes it.
+        string[] dryRun = ["repair", "--dry-run", "--config", Config, "--no-self-update"];
+        await elevated.RunAsync(CliOptions.Parse(dryRun), dryRun);
+        Assert.Equal("hub:A", File.ReadAllText(Target("hub")));
+        var plain = new DistributionService(new ReleaseIndex(), new NoWindowsTrust(), new PinnedThumbprintPolicy([]),
+            _ => throw new InvalidOperationException("No public network calls expected."))
+        { FixtureReader = Inspect, Elevated = false };
+        Assert.Equal(0, (await plain.RunAsync(CliOptions.Parse(repair), repair)).ExitCode);
+        Assert.Equal("hub:B", File.ReadAllText(Target("hub")));
+        Assert.Equal("shell:B", File.ReadAllText(Target("shell")));
+    }
+
+    [Fact]
     public async Task A_reviewed_plan_finishes_its_own_pending_record()
     {
         await _service.ApplyReplicationAsync(Review());
