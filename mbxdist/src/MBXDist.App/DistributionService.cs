@@ -198,7 +198,7 @@ public sealed partial class DistributionService
                             // The staged file is checked again while the swap holds it, so the file that starts is the one that passed.
                             return new DistributionResult(await SelfSwap.RunAsync(result.StagedPath!, Environment.ProcessPath!,
                                 originalArgs.Concat(new[] { "--no-self-update" }),
-                                updater.Verify), new { handedOff = true }, "", _channel, true);
+                                path => updater.Verify(path, result.LatestVersion!)), new { handedOff = true }, "", _channel, true);
                         }
                         catch (VerificationException ex)
                         {

@@ -6,6 +6,7 @@ using MBXDist.Core.Net;
 using MBXDist.Core.Orchestration;
 using MBXDist.Core.State;
 using MBXDist.Core.Verify;
+using MBXDist.Core.Versioning;
 
 namespace MBXDist.Platform.Windows.Tests;
 
@@ -142,21 +143,28 @@ public class LifecycleTests : IDisposable
     }
 
     [Fact]
-    public async Task A_built_client_is_accepted_when_its_file_version_is_not_the_markers()
+    public async Task A_built_client_carries_its_version_and_is_accepted_only_under_that_version()
     {
         // The client built beside these tests carries the same version resource as a published one.
         var built = Path.Combine(AppContext.BaseDirectory, "mbxdist.exe");
         var own = System.Diagnostics.FileVersionInfo.GetVersionInfo(built);
-        var marker = $"{own.FileMajorPart + 1}.0.0";
-        var updater = new SelfUpdater(new ClientFeed(marker, built), new Trusted(), new PinnedThumbprintPolicy(new[] { "AABBCCDDEE" }));
+        var stamped = $"{own.FileMajorPart}.{own.FileMinorPart}.{own.FileBuildPart}.{own.FilePrivatePart}";
+        Assert.Equal(0, PackageVersion.Parse(stamped).CompareTo(PackageVersion.Parse(AppInfo.Version)));
+        SelfUpdater Updater(string marker) => new(new ClientFeed(marker, built), new Trusted(), new PinnedThumbprintPolicy(new[] { "AABBCCDDEE" }));
 
-        var result = await updater.CheckAndStageAsync("0.1.0", At("self"));
-
+        var result = await Updater(AppInfo.Version).CheckAndStageAsync("0.0.1", At("self"));
         Assert.Equal(SelfUpdateStatus.Staged, result.Status);
-        Assert.Equal(marker, result.LatestVersion);
+        Assert.Equal(AppInfo.Version, result.LatestVersion);
         Assert.Equal(Sha256.OfFile(built), Sha256.OfFile(result.StagedPath!));
+
+        // The same file offered as a newer version is an older client under a newer name.
+        var newer = $"{own.FileMajorPart + 1}.0.0";
+        var refused = await Updater(newer).CheckAndStageAsync("0.0.1", At("other"));
+        Assert.Equal(SelfUpdateStatus.VerifyFailed, refused.Status);
+        Assert.Contains(newer, refused.Error);
+        Assert.Empty(Directory.GetFiles(At("other")));
         // Another signed program is still refused by what its own version resource says.
-        Assert.NotNull(updater.Verify(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe")));
+        Assert.NotNull(Updater(newer).Verify(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"), newer));
     }
 
     [Fact]

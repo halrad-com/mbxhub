@@ -139,7 +139,7 @@ For public promotion, each resource URL in `releases.json` must resolve under th
 
 ## 2. Prepare the carrier
 
-Update the embedded recommendation deliberately and bump `AppInfo.Version` for a changed recommendation. Then:
+Update the embedded recommendation deliberately and bump `AppInfo.Version` for a changed recommendation. The build writes `AppInfo.Version` into the EXE's file version, and a running client accepts a download only when that file version is the version in `mbxdist/latest.txt`. Then:
 
 ```powershell
 .\tools\promote.ps1 -MbxdistVersion <client-version> -FeedRoot <absolute-staging-root>

@@ -39,7 +39,7 @@ public class SelfUpdaterTests : IDisposable
     // The staged fixture is text. Each test states what its version resource would say.
     private SelfUpdater Make(FakeFeed feed, FakeSig? sig = null, ClientIdentity? identity = null)
         => new(feed, sig ?? new FakeSig(), new PinnedThumbprintPolicy(new[] { Thumb }),
-            identity: _ => identity ?? new(SelfUpdater.Product, SelfUpdater.OriginalFilename));
+            identity: _ => identity ?? new(SelfUpdater.Product, SelfUpdater.OriginalFilename, "0.2.0.0"));
 
     [Fact]
     public async Task Marker_equal_or_older_is_up_to_date()
@@ -83,6 +83,30 @@ public class SelfUpdaterTests : IDisposable
             Assert.Contains("not mbxdist", r.Error);
             Assert.Empty(Directory.GetFiles(_dir));
         }
+    }
+
+    [Fact]
+    public async Task A_client_whose_own_version_is_not_the_published_one_is_discarded()
+    {
+        // An older client under a newer name, a newer one, one built without a version, and one that states none.
+        foreach (var stamped in new[] { "0.1.0.0", "0.3.0.0", "1.0.0.0", "0.2.0.1", "", null })
+        {
+            var identity = new ClientIdentity(SelfUpdater.Product, SelfUpdater.OriginalFilename, stamped);
+            var r = await Make(new FakeFeed { Marker = "0.2.0" }, identity: identity).CheckAndStageAsync("0.1.0", _dir);
+            Assert.Equal(SelfUpdateStatus.VerifyFailed, r.Status);
+            Assert.Null(r.StagedPath);
+            Assert.Contains("0.2.0", r.Error);
+            Assert.Empty(Directory.GetFiles(_dir));
+        }
+    }
+
+    [Fact]
+    public void A_version_is_the_same_with_or_without_its_trailing_zeros()
+    {
+        var updater = Make(new FakeFeed(), identity: new ClientIdentity(SelfUpdater.Product, SelfUpdater.OriginalFilename, "0.2.0.0"));
+        Assert.Null(updater.Verify("any", "0.2.0"));
+        Assert.Null(updater.Verify("any", "0.2"));
+        Assert.NotNull(updater.Verify("any", "0.2.1"));
     }
 
     [Fact]

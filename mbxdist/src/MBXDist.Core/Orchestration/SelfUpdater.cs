@@ -15,12 +15,12 @@ public enum SelfUpdateStatus
 
 public sealed record SelfUpdateResult(SelfUpdateStatus Status, string? LatestVersion, string? StagedPath, string? Error);
 
-/// <summary>The program a file names itself as in its version resource.</summary>
-public sealed record ClientIdentity(string? Product, string? OriginalFilename);
+/// <summary>The program and the version a file names itself as in its version resource.</summary>
+public sealed record ClientIdentity(string? Product, string? OriginalFilename, string? Version = null);
 
 /// <summary>Self-update check-and-stage: read the well-known version marker, and if it names a newer
 /// version, download that signed MBXDist and verify it (Authenticode + pinned thumbprint, then that the
-/// file names itself as MBXDist) before reporting it staged. The actual swap + re-exec
+/// file names itself as MBXDist of that version) before reporting it staged. The actual swap + re-exec
 /// is the caller's job (process-level, not testable here).
 /// A missing/unreachable marker is CheckFailed, not fatal — the running version proceeds.</summary>
 public sealed class SelfUpdater
@@ -55,20 +55,30 @@ public sealed class SelfUpdater
     private static ClientIdentity ReadIdentity(string path)
     {
         var info = FileVersionInfo.GetVersionInfo(path);
-        return new(info.ProductName, info.OriginalFilename);
+        return new(info.ProductName, info.OriginalFilename,
+            info.FileVersion is null ? null : $"{info.FileMajorPart}.{info.FileMinorPart}.{info.FileBuildPart}.{info.FilePrivatePart}");
     }
 
     /// <summary>Check a downloaded client before it may replace the running one. A pinned signature is not
-    /// enough: every HALRAD program carries one. The file must also name itself as MBXDist.
+    /// enough: every HALRAD program carries one, and so does every earlier MBXDist. The file must also name
+    /// itself as MBXDist, and as <paramref name="version"/>, the version it was published as.
     /// Returns null, or the reason it is refused.</summary>
-    public string? Verify(string path)
+    public string? Verify(string path, string version)
     {
         if (!_policy.IsAcceptable(_sig.Check(path)))
             return "downloaded mbxdist failed signature/thumbprint verification";
         var found = _identity(path);
         if (found.Product != Product || found.OriginalFilename != OriginalFilename)
             return "downloaded file is not mbxdist";
+        if (!SameVersion(found.Version, version))
+            return $"downloaded mbxdist says it is version {(string.IsNullOrWhiteSpace(found.Version) ? "unknown" : found.Version)}, not {version}";
         return null;
+    }
+
+    private static bool SameVersion(string? stamped, string published)
+    {
+        try { return stamped is not null && PackageVersion.Parse(stamped).CompareTo(PackageVersion.Parse(published)) == 0; }
+        catch (FormatException) { return false; }
     }
 
     public async Task<SelfUpdateResult> CheckAndStageAsync(string currentVersion, string stagingDir, CancellationToken ct = default)
@@ -106,7 +116,7 @@ public sealed class SelfUpdater
         }
 
         string? refused;
-        try { refused = Verify(staged); }
+        try { refused = Verify(staged, latest); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { refused = ex.Message; }
         if (refused is not null)
         {

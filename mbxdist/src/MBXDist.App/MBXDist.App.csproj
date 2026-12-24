@@ -13,6 +13,14 @@
     <ApplicationIcon>Assets\mbxdist.ico</ApplicationIcon>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
+  <!-- The file's version resource carries AppInfo.Version, the one place the version is written. -->
+  <PropertyGroup>
+    <MBXDistVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\AppInfo.cs')), 'public\s+const\s+string\s+Version\s*=\s*"([^"]+)"\s*;').Groups[1].Value)</MBXDistVersion>
+    <Version>$(MBXDistVersion)</Version>
+  </PropertyGroup>
+  <Target Name="MBXDistVersionIsStamped" BeforeTargets="GetAssemblyVersion;CoreCompile">
+    <Error Condition="'$(MBXDistVersion)' == ''" Text="AppInfo.Version was not found in AppInfo.cs, so the client would be built without its version." />
+  </Target>
   <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(MBXDistPublish)' == 'true'">
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PublishSingleFile>true</PublishSingleFile>
