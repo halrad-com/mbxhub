@@ -21,16 +21,58 @@ public sealed partial class DistributionService
     // Whether this run has administrator rights. Tests set it; nothing else does.
     internal bool Elevated { private get; init; } = Environment.IsPrivilegedProcess;
 
-    // Files from another Hub must be signed. Files from the user's own folder are taken as they are.
+    // Online and peer files always require the pinned publisher.
     private SourceComponent Read(string id, string path, ReplicationState intent)
     {
-        if (FixtureReader is { } reader) return reader(id, path);
+        if (intent.LiveChannel is null && FixtureReader is { } reader) return reader(id, path);
         var identity = new ComponentIdentity(_signature, _policy);
         return intent.Folder is not null ? identity.ReadFromFolder(id, path) : identity.Read(id, path);
     }
 
     private SourceComponent ReadInstalled(string id, string path)
         => FixtureReader?.Invoke(id, path) ?? new ComponentIdentity(_signature, _policy).ReadInstalled(id, path);
+
+    internal SourceComponent? ReadOnlineDestination(string id, string path) =>
+        File.Exists(path) ? ReadInstalled(id, path) : null;
+
+    internal Task<LiveChannelSource> DownloadLiveAsync(LiveRelease release, CancellationToken ct) =>
+        LiveChannelSource.DownloadAsync(release, new ComponentIdentity(_signature, _policy).Read, ct);
+
+    private static void CheckLiveChoice(LocalState state, ReleaseChannel channel)
+    {
+        if (!Enum.IsDefined(channel)) throw new InvalidDataException("Unknown download channel.");
+        if (state.Replication?.Pending == true || state.PendingChannel is not null || state.InProgress.Count != 0)
+            throw new InvalidOperationException("Finish the saved update before choosing a download channel.");
+        if (state.InstalledChannel() is { } current && current != channel)
+            throw new InvalidOperationException($"This installation follows {current}. Check {current} for updates.");
+    }
+
+    // An explicit choice can match the files already installed. Save only that choice.
+    internal LocalState RememberCurrentChannel(string config, LocalState reviewed, ReleaseChannel channel)
+    {
+        var store = new StateStore(config);
+        using var stateLock = store.AcquireLock();
+        var state = store.Load();
+        if (InstallerPreferences.StateKey(state) != InstallerPreferences.StateKey(reviewed))
+            throw new IOException("Installation state changed. Review it again.");
+        CheckLiveChoice(state, channel);
+        if (InstallerPreferences.OwnedDestination(state) is null)
+            throw new InvalidOperationException("Choose the installed MusicBee folder first.");
+        if (state.LiveChannel == channel) return state;
+        state.LiveChannel = channel;
+        store.Save(state);
+        LogReplication(config, null, "Information", $"Following {channel} for online updates.");
+        return state;
+    }
+
+    internal ReplicationPlan PlanLive(string config, string destination, LiveChannelSource source,
+        bool cast, bool go, ComponentFolders folders)
+    {
+        var inventory = source.Inventory;
+        cast &= inventory.Components.Any(f => f.Id == "cast");
+        go &= inventory.Components.Any(f => f.Id == "go");
+        return PlanReplication(config, destination, source, inventory, cast, go, folders, false, false, new());
+    }
 
     // A peer offers bytes. Only the receiver turns the selected roles into an installation manifest.
     private sealed class ReplicationPackage
@@ -189,7 +231,15 @@ public sealed partial class DistributionService
         var layout = (source as FolderSource)?.Layout ?? folders.Layout ?? InstallManifest.Default;
         folders = folders with { Layout = layout };
         folders.Validate();
-        if (excluded is not null) inventory.ValidateParts(source is FolderSource);
+        var live = source as LiveChannelSource;
+        if (live is not null)
+        {
+            inventory.Validate();
+            if (inventory.SnapshotId != live.Release.Sha256 || excluded?.ContainsKey("hub") == true
+                || excluded?.ContainsKey("shell") == true)
+                throw new VerificationException("Review the complete online Hub and Shell build again.");
+        }
+        else if (excluded is not null) inventory.ValidateParts(source is FolderSource);
         else if (source is FolderSource) inventory.ValidateFolder();
         else inventory.Validate();
         // The window keeps requested options in its preferences. Record only verified files in the journal.
@@ -209,9 +259,10 @@ public sealed partial class DistributionService
         var folder = (source as FolderSource)?.Root;
         if (string.Equals(root, folder, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Choose different source and destination folders.");
-        string? hubId = folder is null ? inventory.HubId : null;
+        string? hubId = folder is null && live is null ? inventory.HubId : null;
         var fingerprint = Fingerprint(config);
         var state = new StateStore(config).Load();
+        if (live is not null) CheckLiveChoice(state, live.Release.Channel);
         var saved = state.Replication;
         if (excluded is not null && saved?.Pending == true && !replacePending)
             throw new InvalidOperationException("Finish the pending files before starting a new update.");
@@ -229,6 +280,7 @@ public sealed partial class DistributionService
         var before = new Dictionary<string, string?>();
         var intent = new ReplicationState(hubId, folder, inventory.Name, root, cast, go, inventory.SnapshotId, chosen, before, true)
         {
+            LiveChannel = live?.Release.Channel,
             Folders = folders, TrueDat = trueDat, DiffyCat = diffyCat, HubAddress = (source as PeerSource)?.Hub.Address,
             Kept = KeptAfter(saved?.Pending == true ? InstalledPortion(saved, state.BeforePending) : saved, chosen)
         };
@@ -257,7 +309,7 @@ public sealed partial class DistributionService
         string? blocker = null;
         // The Hub plugin is only in use while MusicBee runs. The restart prompt closes MusicBee, the Shell and MBXGO.
         bool musicBeeRunning = FileLock.IsLocked(package.Target("hub")) || FileLock.IsLocked(package.Target("shell"));
-        bool changed = saved is null || saved.HubId != hubId || saved.Folder != folder
+        bool changed = saved is null || saved.HubId != hubId || saved.Folder != folder || saved.LiveChannel != intent.LiveChannel
             || saved.Cast != cast || saved.Go != go || saved.Pending || saved.TrueDat != trueDat
             || saved.DiffyCat != diffyCat;
         if (saved is not null && chosen.Any(f => !string.Equals(saved.FolderFor(f.Id), folders.For(root, f.Id), StringComparison.OrdinalIgnoreCase)))
@@ -270,7 +322,9 @@ public sealed partial class DistributionService
         foreach (var id in SourceComponent.Ids.Concat(chosen.Select(file => file.Id)).Distinct())
         {
             var group = layout.Group(id);
-            bool independent = excluded is not null;
+            // The online core is an indivisible pair. Only the optional programs may be omitted.
+            bool liveCore = live is not null && group == "hub";
+            bool independent = excluded is not null && !liveCore;
             var offered = inventory.Components.SingleOrDefault(x => x.Id == id);
             var selected = Wanted(id) && offered is not null;
             var file = SourceComponent.FileNameFor(id);
@@ -288,6 +342,19 @@ public sealed partial class DistributionService
                     before[id] = installed?.Sha256;
                     var difference = BuildComparison.Compare(installed, offered,
                         installed is null ? null : File.GetLastWriteTimeUtc(path), source.ModifiedUtc(id));
+                    if (liveCore)
+                    {
+                        var release = live!.Release;
+                        var change = release.Compare(installed);
+                        if (change == BuildChange.Older || difference == BuildChange.Older)
+                            throw new VerificationException($"The installed {file} is newer than {release.Label}. No files were changed.");
+                        if (change == BuildChange.Identical && difference == BuildChange.Conflict
+                            && installed is not null && offered is not null && installed.Version == offered.Version
+                            && installed.ProductVersion == offered.ProductVersion)
+                            difference = BuildChange.Different; // Same build, possibly signed again. Require review.
+                        else if (change != difference || change is not (BuildChange.Absent or BuildChange.Newer or BuildChange.Identical))
+                            throw new VerificationException($"Cannot confirm the online {file} is the same build or newer. Review the files again.");
+                    }
                     System.Diagnostics.Trace.TraceInformation("Compared {0}. Installed {1:o}. Source {2:o}. {3}.", file,
                         installed is null ? null : File.GetLastWriteTimeUtc(path), source.ModifiedUtc(id), difference);
                     if (id == "diffycat" && difference != BuildChange.Identical
@@ -311,7 +378,9 @@ public sealed partial class DistributionService
                     if (difference == BuildChange.Conflict)
                         blocker = $"{file} has conflicting build metadata or bytes. Choose another build.";
                     if (difference is BuildChange.Older or BuildChange.Different)
-                        warnings.Add($"Replace {file} {localLabel} with {offered!.ProductVersion}?");
+                        warnings.Add(liveCore
+                            ? $"{file} has the same build stamp but different bytes. Install the signed copy from {live!.Release.Label}?"
+                            : $"Replace {file} {localLabel} with {offered!.ProductVersion}?");
                     if (installed is not null && saved?.Components.Any(c => c.Id == id && c.Sha256 == installed.Sha256) != true)
                         adopting.Add(file);
                     if (File.Exists(path + ".pending"))
@@ -532,6 +601,7 @@ public sealed partial class DistributionService
     // Placement can narrow the waiting list after a review. Never resume more than was reviewed.
     private static bool SameRecord(ReplicationState saved, ReplicationState reviewed) =>
         saved.HubId == reviewed.HubId && saved.HubAddress == reviewed.HubAddress && saved.Folder == reviewed.Folder
+        && saved.LiveChannel == reviewed.LiveChannel
         && saved.Name == reviewed.Name && saved.Destination == reviewed.Destination && saved.SnapshotId == reviewed.SnapshotId
         && saved.Cast == reviewed.Cast && saved.Go == reviewed.Go && saved.TrueDat == reviewed.TrueDat && saved.DiffyCat == reviewed.DiffyCat
         && saved.Pending && (reviewed.Waiting is null || saved.Waiting is not null && saved.Waiting.All(reviewed.Waiting.Contains))
@@ -548,6 +618,8 @@ public sealed partial class DistributionService
     {
         if (intent.Folder is not null) return new FolderSource(intent.Folder, intent.Folders.Layout)
             { IncludeTrueDat = intent.TrueDat, IncludeDiffyCat = intent.DiffyCat, AllowPartial = true };
+        if (intent.LiveChannel is not null)
+            throw new VerificationException($"The saved {intent.LiveChannel} files are unavailable. Check the channel again to review a fresh download.");
         var hubs = await new HubDiscovery().DiscoverAsync(ct).ConfigureAwait(false);
         var matching = hubs.Where(h => h.HubId == intent.HubId).ToList();
         if (matching.Count != 1 || !matching[0].Advertised || matching[0].Conflict)
@@ -698,7 +770,7 @@ public sealed partial class DistributionService
             throw new VerificationException($"The earlier installation folder is unavailable. Check {kept.Folder}.");
         var origin = intent with
         {
-            Folder = kept.SourceFolder, HubId = kept.SourceHubId, Components = [file],
+            Folder = kept.SourceFolder, HubId = kept.SourceHubId, LiveChannel = null, Components = [file],
             Folders = new ComponentFolders { Layout = kept.Layout },
             TrueDat = file.Id == "truedat" || SourceComponent.HelperIds.Contains(file.Id),
             DiffyCat = file.Id == "diffycat"
@@ -717,7 +789,7 @@ public sealed partial class DistributionService
             if (cached) File.Copy(cache, temp);
             else
             {
-                if (origin.Folder is null && origin.HubId is null)
+                if (intent.LiveChannel is not null || origin.Folder is null && origin.HubId is null)
                     throw new VerificationException($"No verified copy of {file.FileName} is available. Choose a build containing it.");
                 var source = await FindRecordedSource(origin, ct).ConfigureAwait(false);
                 var inventory = await ConfirmSource(source, origin, false, ct).ConfigureAwait(false);
@@ -778,6 +850,10 @@ public sealed partial class DistributionService
             LogReplication(config, progress, "Warning", changed);
             throw new IOException(changed);
         }
+        // A discarded partial pair must be reviewed again, never restaged as a complete download.
+        if (intent.LiveChannel is not null && (!intent.Components.Any(f => f.Id == "hub")
+            || !intent.Components.Any(f => f.Id == "shell")))
+            throw new VerificationException("The online Hub and Shell update was incomplete. Review the channel again.");
         // Keep the full reviewed record for Verify and Repair. Only unfinished files may
         // be placed during a retry. A completed core partner is a read-only prerequisite.
         var work = intent;
@@ -822,7 +898,7 @@ public sealed partial class DistributionService
         using var locks = AcquireDestinationLocks(targets.SelectMany(path => new[] { path, path + ".pending" }));
         try
         {
-            Log("Information", $"{(plan is null ? "Recovering" : "Replicating")} {intent.HubId ?? "folder"} {intent.SnapshotId}");
+            Log("Information", $"{(plan is null ? "Recovering" : "Replicating")} {intent.LiveChannel?.ToString() ?? intent.HubId ?? "folder"} {intent.SnapshotId}");
             var source = plan?.Source;
             SourceInventory? inventory = null;
             var observed = new Dictionary<string, SourceComponent?>();
@@ -913,6 +989,8 @@ public sealed partial class DistributionService
                     Log("Information", $"Retired the previously pending {previous.FileName}.");
                 }
             }
+            // Preserve an existing published installation's channel when its first local update takes over.
+            if (state.Replication is null) state.LiveChannel ??= state.InstalledChannel();
             if (state.Replication is not { Pending: true }) state.BeforePending = state.Replication;
             else if (plan is not null) state.BeforePending = InstalledPortion(state.Replication, state.BeforePending);
             state.TargetRoots[RootId] = intent.Destination;
@@ -982,9 +1060,14 @@ public sealed partial class DistributionService
                 store.Save(state);
                 var message = PendingSummary(staged);
                 Log("Information", message);
-                return new(20, new { pending = true, message, waiting = staged.Waiting }, message, state.Channel);
+                return new(20, new { pending = true, message, waiting = staged.Waiting }, message, intent.LiveChannel ?? state.Channel);
             }
             RecordCore(state, intent);
+            if (intent.LiveChannel is { } channel)
+            {
+                state.LiveChannel = channel;
+                state.Channel = channel;
+            }
             state.BeforePending = null;
             state.Replication = intent with { Pending = false, Waiting = null };
             store.Save(state);

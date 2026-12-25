@@ -131,14 +131,11 @@ public sealed partial class InstallerForm : Form
             _summary.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = name, FillWeight = width,
                 SortMode = DataGridViewColumnSortMode.NotSortable });
         _inputs.Visible = false;
-        foreach (var channel in Enum.GetValues<ReleaseChannel>())
-            if (releases.Channels.ContainsKey(channel)) _sources.Items.Add(channel);
         _sources.Items.AddRange([InstallerPresenter.Peer, InstallerPresenter.Internal]);
         Row(Line(new Label { Text = "&Source", AutoSize = true, Margin = new Padding(3, 7, 8, 3) }, _sources,
             _sharingOnly, _scanAgain, _browseSource));
         Row(_installed);
-        _available.Text = string.Join("    ", Enum.GetValues<ReleaseChannel>().Select(c =>
-            $"{c}  {(releases.Channels.TryGetValue(c, out var catalog) ? catalog.Packages.FirstOrDefault(p => p.Id == Package)?.Version ?? "Unavailable" : "Unavailable")}"));
+        _available.Text = "";
         Row(_available);
         var location = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, AutoSize = true };
         location.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -178,7 +175,8 @@ public sealed partial class InstallerForm : Form
             ColumnCount = 1, Padding = new Padding(16, 6, 16, 10)
         };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _actions.Controls.AddRange([_apply, _resume, _review, _discard, _settings, _verify]);
+        _actions.Controls.AddRange([_apply, _resume, _review, _checkOnline, _discard, _settings, _verify]);
+        _checkOnline.Click += async (_, _) => await CheckOnlineAsync();
         _discard.Click += async (_, _) => await RunOperationAsync(Operation.Discard);
         _settings.Click += (_, _) => ShowSettings(!_inputs.Visible);
         footer.Controls.Add(_progress);
@@ -216,7 +214,7 @@ public sealed partial class InstallerForm : Form
         _copies.LinkClicked += (_, _) => ShowCopies();
         _sources.SelectedIndexChanged += async (_, _) =>
         {
-            if (!_loaded) return;
+            if (!_loaded || _selectingSource) return;
             RememberSelection();
             await ChangeSourceAsync();
         };
@@ -230,6 +228,11 @@ public sealed partial class InstallerForm : Form
                 System.Diagnostics.Trace.TraceInformation("Comparing the current files. The saved update is still available.");
             }
             _rescan = true;
+            if (IsOnline)
+            {
+                _sources.SelectedItem = InstallerPresenter.Internal;
+                return;
+            }
             await ReviewAsync();
         };
         _apply.Click += async (_, _) => await RunOperationAsync(Operation.Apply);
@@ -246,7 +249,7 @@ public sealed partial class InstallerForm : Form
         {
             try
             {
-                // Resolve preferences before starting discovery. No public update check on startup.
+                // Resolve local files and the destination before asking to go online.
                 await ReadStateAsync();
                 if (IsDisposed) return;
                 var draft = options.Channel is null ? InstallerPreferences.Load(_config, _state) : null;
@@ -260,11 +263,21 @@ public sealed partial class InstallerForm : Form
                 _cast.Checked = draft?.Cast ?? _state.Replication?.Cast == true;
                 _go.Checked = draft?.Go ?? _state.Replication?.Go == true;
                 _preferredHubId = draft?.HubId ?? _state.Replication?.HubId;
-                _sources.Width = _sources.Items.Cast<object>().Max(item =>
-                    TextRenderer.MeasureText(item.ToString(), _sources.Font).Width) + SystemInformation.VerticalScrollBarWidth + 16;
-                _sources.SelectedItem = draft is null
-                    ? InstallerPresenter.InitialSource(releases, _state, options.Channel)
-                    : draft.Peer ? InstallerPresenter.Peer : InstallerPresenter.Internal;
+                // An embedded catalog is still needed for a pending published install.
+                // Only an explicit online check can add a live release to the picker.
+                if (_state.PendingChannel is { } pending && releases.Channels.TryGetValue(pending, out var catalog))
+                {
+                    _sources.Items.Add(pending);
+                    _sources.SelectedItem = pending;
+                    _available.Text = $"{pending}  {catalog.Packages.FirstOrDefault(p => p.Id == Package)?.Version}";
+                }
+                else
+                {
+                    bool peer = draft?.Peer ?? (_state.Replication is { HubId: not null, LiveChannel: null });
+                    _sources.SelectedItem = peer ? InstallerPresenter.Peer : InstallerPresenter.Internal;
+                }
+                _sources.Width = Math.Max(212, _sources.Items.Cast<object>().Max(item =>
+                    TextRenderer.MeasureText(item.ToString(), _sources.Font).Width) + SystemInformation.VerticalScrollBarWidth + 16);
                 // Only the package we opened can override a saved source, and only at startup.
                 if (_sources.SelectedItem is InstallerPresenter.Internal && _presenter.SourceFolder.Length != 0
                     && _state.Replication?.Pending != true && _state.PendingChannel is null && _state.InProgress.Count == 0)
@@ -283,9 +296,14 @@ public sealed partial class InstallerForm : Form
                 }
                 await DiscoverDestinationAsync(CancellationToken.None);
                 if (IsDisposed) return;
+                bool ask = CanCheckOnline && await LocateMusicBeeAsync();
+                if (IsDisposed) return;
+                bool online = ask && OfferOnlineCheck();
+                // Choosing local files must not start discovery on the network.
+                if (ask && !online) _sources.SelectedItem = InstallerPresenter.Internal;
                 _loaded = _inputs.Enabled = _actions.Enabled = true;
-                await ChangeSourceAsync();
-                if (!IsDisposed && _sources.SelectedItem is null) _sources.DroppedDown = true;
+                if (online) await CheckOnlineAsync();
+                else await ChangeSourceAsync();
             }
             catch (Exception ex) { if (!IsDisposed) _status.Text = ex.Message; }
         };
@@ -391,7 +409,21 @@ public sealed partial class InstallerForm : Form
         var running = await Task.Run(MusicBeeDestination.Running, token);
         if (token.IsCancellationRequested || IsDisposed) return;
         var plugins = _presenter.Destination;
-        if (plugins.Length == 0 && running.Length == 1) plugins = running[0];
+        // A stale setup choice must not hide a portable copy started for Check again.
+        if (!_loaded && InstallerPreferences.OwnedDestination(_state) is null
+            && plugins.Length != 0 && !Directory.Exists(plugins))
+        {
+            plugins = "";
+            _folders = new();
+            _suggestTrueDat = true;
+        }
+        if (plugins.Length == 0)
+        {
+            if (running.Length == 1) plugins = running[0];
+            else if (running.Length == 0)
+                plugins = await Task.Run(MusicBeeDestination.StandardInstallation, token) ?? "";
+        }
+        if (token.IsCancellationRequested || IsDisposed) return;
         var folders = _folders;
         bool suggested = _presenter.Destination.Length == 0 && plugins.Length != 0;
         var disk = await Task.Run(() => MusicBeeDestination.Scan(plugins, folders, token), token);
@@ -489,7 +521,8 @@ public sealed partial class InstallerForm : Form
             ? $"{DistributionService.PendingSummary(saved)}\nDestination    {saved.Destination}"
             : state.Packages.TryGetValue(Package, out var package) ? $"Recorded installation   {package.Version}" : "";
         if (saved?.Pending != true) _replacing = false;
-        _review.Text = PendingHeld ? "&Review current files" : "&Refresh";
+        _checkOnline.Visible = CanCheckOnline;
+        _review.Text = PendingHeld ? "&Review current files" : IsOnline ? "Use &local files" : "&Refresh";
         _discard.Visible = _replacing;
         _resume.Visible = saved?.Pending == true;
         _apply.Visible = saved?.Pending != true || _replacing;
@@ -507,6 +540,7 @@ public sealed partial class InstallerForm : Form
         _reviewCancellation = null;
         _plan = null;
         _replication = null;
+        _onlineReview = null;
         _apply.Enabled = false;
     }
 
@@ -535,6 +569,11 @@ public sealed partial class InstallerForm : Form
                 if (token.IsCancellationRequested || IsDisposed) return;
             }
             var destination = _presenter.Destination;
+            if (_sources.SelectedItem is OnlineChoice choice)
+            {
+                await ReviewOnlineAsync(choice.Release, revision, destination, token);
+                return;
+            }
             if (_sources.SelectedItem is not ReleaseChannel channel)
             {
                 await ReviewLocalAsync(revision, destination, token);
@@ -625,11 +664,12 @@ public sealed partial class InstallerForm : Form
     {
         var published = operation == Operation.Apply ? _plan : null;
         var local = operation == Operation.Apply ? _replication : null;
+        var online = operation == Operation.Apply ? _onlineReview : null;
         ReplicationState? reviewed = null;
         if (_presenter.Busy) return;
         if (operation == Operation.Apply)
         {
-            if (published is null && local is null) return;
+            if (published is null && local is null && online is null) return;
             if (local is not null && !InstallerPresenter.CanApplyFromSummary(local, _state)
                 && !ConfirmReplication(local)) return;
             if (published is not null && _state.Replication is { } previous &&
@@ -686,6 +726,7 @@ public sealed partial class InstallerForm : Form
         try
         {
             var progress = new Progress<InstallProgress>(p => { if (_presenter.Busy) _status.Text = p.Message; });
+            if (online is not null) local = await PrepareOnlineAsync(online);
             var result = await Task.Run(() => operation switch
             {
                 Operation.Discard => Task.FromResult(_service.DiscardPending(_config, InstallerPreferences.StateKey(_state))),
@@ -703,7 +744,7 @@ public sealed partial class InstallerForm : Form
             handedOff = result.HandedOff;
             recoveryWarning = (result.Value as DistributionService.CompletedUpdate)?.Warning;
             verified = operation == Operation.Verify && result.ExitCode == 0;
-            refreshLocal = result.ExitCode == 0 && (_sources.SelectedItem is string || operation == Operation.Discard);
+            refreshLocal = result.ExitCode == 0 && (_sources.SelectedItem is string || IsOnline || operation == Operation.Discard);
             _status.Text = result.Text;
             if (result.ExitCode == 20) _summary.Rows.Clear();
         }
@@ -742,7 +783,14 @@ public sealed partial class InstallerForm : Form
                     RememberSelection();
                     ShowSettings(false);
                 }
-                await ReviewAsync();
+                // A resumed online update has no live offer in a newly opened window.
+                // Leave its result visible instead of comparing an unrelated folder.
+                if (operation == Operation.Resume && _state.Replication?.LiveChannel is not null && !IsOnline)
+                {
+                    _summary.Rows.Clear();
+                    _locations.Text = _installed.Text;
+                }
+                else await ReviewAsync();
                 if (verified && !IsDisposed && !_presenter.Busy)
                     _status.Text = "Recorded files verified. " + _status.Text;
                 else if (recoveryWarning is not null && !IsDisposed && !_presenter.Busy)

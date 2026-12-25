@@ -62,6 +62,31 @@ internal sealed class MusicBeeDestination
         return folders.Order(Paths).ToArray();
     }
 
+    public static bool IsInstallation(string plugins)
+    {
+        if (string.IsNullOrEmpty(plugins) || !Directory.Exists(plugins)) return false;
+        var root = ComponentFolders.MusicBeeRoot(plugins);
+        return !Paths.Equals(root, Path.TrimEndingDirectorySeparator(plugins)) &&
+            File.Exists(Path.Combine(root, "MusicBee.exe"));
+    }
+
+    // Portable copies are located by process path or an explicit folder choice.
+    // Never guess between multiple installations.
+    public static string? StandardInstallation()
+    {
+        var roots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs")
+        };
+        var found = roots.Where(Path.IsPathFullyQualified)
+            .Select(root => Path.Combine(root, "MusicBee", "Plugins"))
+            .Distinct(Paths).Where(IsInstallation).ToArray();
+        Trace.TraceInformation("Found {0} standard MusicBee installation(s).", found.Length);
+        return found.Length == 1 ? found[0] : null;
+    }
+
     public static MusicBeeDestination Scan(string plugins, ComponentFolders folders, CancellationToken token)
     {
         var result = new MusicBeeDestination();

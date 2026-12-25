@@ -125,7 +125,9 @@ public sealed partial class InstallerForm
 
     private void RememberSelection()
     {
-        if (!_loaded || _presenter.Busy || _sources.SelectedItem is not string || _state.Replication?.Pending == true) return;
+        // Keep the offline folder and tool choices when a live update changes the state key.
+        if (!_loaded || _presenter.Busy || _state.Replication?.Pending == true
+            || (_sources.SelectedItem is not string && !IsOnline)) return;
         try
         {
             new InstallerPreferences(IsPeer, _presenter.SourceFolder, _preferredHubId,
@@ -146,7 +148,8 @@ public sealed partial class InstallerForm
     {
         CancelScan();
         bool local = _sources.SelectedItem is string;
-        _available.Visible = _sources.SelectedItem is ReleaseChannel;
+        _available.Visible = _sources.SelectedItem is ReleaseChannel || IsOnline;
+        _review.Text = PendingHeld ? "&Review current files" : IsOnline ? "Use &local files" : "&Refresh";
         _review.Visible = _sources.SelectedItem is not null;
         _hubs.Visible = _details.Visible = _scanAgain.Visible = _sharingOnly.Visible = IsPeer;
         _sourcePath.Visible = _trueDat.Visible = _diffyCat.Visible = local && !IsPeer;
@@ -573,7 +576,8 @@ public sealed partial class InstallerForm
         _status.Text = blocked ?? (replacing && ready
             ? "Click Update to replace the saved update with this comparison. To finish the saved update instead, click Finish update."
             : !ready
-            ? omitted ? "No updates to apply. Check the results above." : "Everything is up to date."
+            ? omitted ? "No updates to apply. Check the results above."
+                : IsPeer ? "Up to date with this Hub." : "Up to date with this folder. Choose Check online to compare with the latest release."
             : changes.Any(item => item.Action.EndsWith("(locked)", StringComparison.Ordinal))
                 ? "Click Update. You’ll be asked before MusicBee and its Shell close."
                 : omitted ? "Only the available changes will be applied. Other files will stay as they are."
@@ -740,7 +744,8 @@ public sealed partial class InstallerForm
     // Finishing a pending record shows the same review without the hint that points back to Finish update.
     private bool ConfirmReplication(ReplicationPlan plan, bool finishing = false)
     {
-        var source = plan.Source is PeerSource peer ? $"{peer.Hub.Name} ({Address(peer.Hub)})" : plan.Intent.Folder;
+        var source = plan.Source is PeerSource peer ? $"{peer.Hub.Name} ({Address(peer.Hub)})"
+            : plan.Intent.Folder ?? plan.Intent.Name;
         var lines = plan.Items.Where(item => item.Selected).Select(item => InstallerPresenter.WithSignature(
             $"{item.Action}   {Path.Combine(plan.Intent.FolderFor(item.Id), SourceComponent.FileNameFor(item.Id))}\n{BuildLabel(item.Installed)} → {BuildLabel(item.Offered)}", item));
         string text = $"Source — copy from {source}\nInstall to the following locations\n\n{string.Join("\n\n", lines)}";

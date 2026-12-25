@@ -20,7 +20,10 @@ public sealed class StateStore
     {
         var state = JsonSerializer.Deserialize<LocalState>(File.ReadAllText(path), FeedJson.Options)
             ?? throw new InvalidDataException("state is null");
-        if (state.SchemaVersion != 1 || !Enum.IsDefined(state.Channel) || (state.PendingChannel is not null && !Enum.IsDefined(state.PendingChannel.Value)) || state.Packages is null || state.TargetRoots is null || state.InProgress is null)
+        if (state.SchemaVersion != 1 || !Enum.IsDefined(state.Channel)
+            || state.PendingChannel is { } pendingChannel && !Enum.IsDefined(pendingChannel)
+            || state.LiveChannel is { } liveChannel && !Enum.IsDefined(liveChannel)
+            || state.Packages is null || state.TargetRoots is null || state.InProgress is null)
             throw new InvalidDataException("unsupported or malformed state");
         if (state.BeforePending is { } previous)
         {
@@ -37,8 +40,16 @@ public sealed class StateStore
             var roles = local.Folder is null ? SourceComponent.Ids : SourceComponent.FolderIds;
             if (local.Folders is null) throw new InvalidDataException("Missing component destinations.");
             local.Folders.Validate();
-            if (string.IsNullOrWhiteSpace(local.HubId) == string.IsNullOrWhiteSpace(local.Folder)
-                || local.Folder is not null && !Path.IsPathFullyQualified(local.Folder)
+            if (local.LiveChannel is { } channel)
+            {
+                if (!Enum.IsDefined(channel) || local.Folder is not null || local.HubId is not null
+                    || local.HubAddress is not null || state.LiveChannel is { } saved && channel != saved)
+                    throw new InvalidDataException("Invalid online channel record.");
+            }
+            else if ((local.HubId is null) == (local.Folder is null)
+                || local.HubId is not null && string.IsNullOrWhiteSpace(local.HubId))
+                throw new InvalidDataException("Expected one folder or Hub source.");
+            if (local.Folder is not null && !Path.IsPathFullyQualified(local.Folder)
                 || !Path.IsPathFullyQualified(local.Destination ?? "")
                 || !state.TargetRoots.TryGetValue("musicbee-plugins", out var root)
                 || !string.Equals(root, local.Destination, StringComparison.OrdinalIgnoreCase)
@@ -61,6 +72,9 @@ public sealed class StateStore
                     || !Path.IsPathFullyQualified(k.Folder ?? "") || local.Components.Any(c => c.Id == f.Id))
                 || local.Kept.Select(k => k.File.Id).Distinct().Count() != local.Kept.Count)
                 throw new InvalidDataException("Invalid replication record.");
+            // A pending download must retain both identities, even when only one is waiting.
+            if (local.LiveChannel is not null && local.Pending)
+                new SourceInventory("online", local.Name, local.SnapshotId, local.Components).Validate();
         }
     }
     public IDisposable AcquireLock()

@@ -4,6 +4,9 @@ public sealed class LocalState
 {
     public int SchemaVersion { get; set; } = 1;
     public ReleaseChannel Channel { get; set; } = ReleaseChannel.Stable;
+    // Keep an explicit subscription across later folder and peer installs.
+    public ReleaseChannel? LiveChannel { get; set; }
+
     public ReplicationState? Replication { get; set; }
     // While files are staged, keep the previous installation independent of the reviewed changes.
     public ReplicationState? BeforePending { get; set; }
@@ -14,6 +17,14 @@ public sealed class LocalState
     public Dictionary<string, PackageState> Packages { get; set; } = new();
     // Intent only: recovery verifies bytes against the embedded manifest again.
     public Dictionary<string, string> InProgress { get; set; } = new();
+
+    public ReleaseChannel? InstalledChannel()
+    {
+        if (LiveChannel is { } chosen) return chosen;
+        if (Replication is { Pending: true } staged) return staged.LiveChannel;
+        // Channel defaults to Stable even on a new PC. Only a published install owns it.
+        return Replication is null && Packages.ContainsKey(InstallManifest.Default.Id) ? Channel : null;
+    }
 }
 
 // Locally reviewed intent. Reconstruct filenames and verify every signature again on recovery.
@@ -21,6 +32,7 @@ public sealed record ReplicationState(string? HubId, string? Folder, string Name
     bool Cast, bool Go, string SnapshotId, List<SourceComponent> Components,
     Dictionary<string, string?> Previous, bool Pending)
 {
+    public ReleaseChannel? LiveChannel { get; init; }
     public ComponentFolders Folders { get; init; } = new();
     public bool TrueDat { get; init; }
     public bool DiffyCat { get; init; }
