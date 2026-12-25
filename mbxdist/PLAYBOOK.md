@@ -39,7 +39,14 @@ Edit the packaging files in the repo. Each run of `publish.cmd` refreshes the fo
 | December 2026 | `0.5.5.5-EV5` | `S:\2612\MBXDIST_2612_0.5.5.5-EV5.exe` |
 | January 2027 | `0.5.5.5-EV6` | `S:\2701\MBXDIST_2701_0.5.5.5-EV6.exe` |
 
-The Hub release can change at any time. Repackaging an older EV5 build in January 2027 produces `MBXDIST_2701_0.5.5.5-EV5.exe`. The month tells you when you packaged it, and the version identifies the Hub release inside. If the output already exists, move or rename it before packaging again.
+The month records when you packaged the files. The version identifies the Hub release inside. If the output already exists, move or rename it before packaging again.
+
+**Fix forward.** Leave the published Stable build unchanged. Suppose someone reports a problem on Stable `0.5.5.4-EV9.2`. Repeat their steps on the current Preview, for example `0.5.5.5-EV5`. **Does it work in Preview?**
+
+- **Yes.** Tell them which Preview build works. No new build is needed for this issue.
+- **No.** Describe the steps, what you expected and what happened. Fix the problem in the next Preview build, for example `0.5.5.5-EV6`. Repeat the same steps to verify the fix, then share the working version.
+
+A newer build becomes Stable only when you decide it has proven stable.
 
 To publish installer updates online, follow [Deploy MBXDist to mbxhub.com](#deploy-mbxdist-to-mbxhubcom).
 
