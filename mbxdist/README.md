@@ -18,19 +18,33 @@ The file to take to the receiving PC is **`bin\publish\mbxdist.exe`**. The scrip
 
 ## Choose a source
 
-Open `mbxdist.exe` and use **Source**. For a first trial, use the [playbook's disposable Plugins folder](PLAYBOOK.md#try-a-pull-without-changing-musicbee).
+Open `mbxdist.exe` for the MusicBee installation you want to update. Choose **Use local files** to stay offline or **Check online** to compare the package and installed files with published builds. For a first trial, use the [playbook's disposable Plugins folder](PLAYBOOK.md#try-a-pull-without-changing-musicbee).
 
 | I want to… | Choose | Where the versions come from |
 | --- | --- | --- |
-| Copy a build already installed on another machine | **Peer (Local network)** | Select a sharing Hub to see the files it offers. |
-| Use the output of a build or an existing share | **Internal (Folder)** | Check the detected build or choose a local or UNC folder. |
-| Follow a published recommendation | **Stable** or **Preview** | A client with an embedded catalog lists the recommended version for each channel. |
+| Copy a build already installed on another machine | **Settings** → **Source** → **Peer (Local network)** | Select a sharing Hub to see the files it offers. |
+| Use the output of a build or an existing share | **Settings** → **Source** → **Internal (Folder)** | Check the detected build or choose a local or UNC folder. |
+| Follow Stable or Preview | **Check online** | MBXDist checks the current Hub and TrueDat releases and checks separately for a newer installer. |
 
-The internal EXE opens in **Internal (Folder)** on first use. **Peer (Local network)** is also available. To use Stable or Preview, use a [client built with the public catalog](PLAYBOOK.md#2-prepare-the-carrier). Opening the window and reviewing sources do not install anything. The window remembers your local source, destination and optional component choices as you select them. Reopen the same config to check for changes, even if you closed the window before installing. A pending installation takes precedence over a saved selection.
+The internal client supports **Check online** without an embedded catalog. Reviewing sources leaves installed files alone. MBXDist remembers your local source, destination and component choices. A pending installation takes precedence over a saved selection.
 
 **For repeat updates**, open MBXDist. It compares the saved source with every installed component automatically. Identical files are up to date. A higher version or build number is newer. When versions cannot decide, the newer file date does. Installed files keep the date of the build. Every file is compared, installed and verified on its own, so one file never holds back another. Click **Update** once to install everything that is newer. **Up to date** means there is nothing to install. Click **Refresh** to check again while the window is open.
 
 If MusicBee or its Shell is using the files, MBXDist asks before closing them. **Restart now** closes MusicBee and its Shell, finishes the update and opens MusicBee again. **Later** keeps the verified files ready. Click **Finish update** when you want to continue.
+
+### Switch between Stable and Preview
+
+The first time you choose **Check online**, pick **Stable** or **Preview**. Future online checks follow the channel you install.
+
+To change channels later, select the MusicBee installation you want to update. If you see **Finish update**, finish that update first.
+
+1. Open **Settings** and find **Online updates**.
+2. Click **Check online to switch to Preview…** or **Check online to switch to Stable…**.
+3. Review the destination and build. If the build is newer, choose **Update to Preview** or **Update to Stable**. If it’s already installed, choose **Switch to Preview** or **Switch to Stable** to save the channel without downloading the bundle again.
+
+**You can return to Stable when its published build matches or is newer than both your installed Hub and Shell.** When versions match, MBXDist compares build stamps. If Stable is older or MBXDist can’t verify the comparison, you stay on Preview.
+
+If an update is interrupted, the previous channel stays active until **Finish update** succeeds. See the [playbook for an example](PLAYBOOK.md#switch-between-stable-and-preview).
 
 ### Read the results
 
@@ -113,13 +127,13 @@ Without this file, the window reads the source folder and also lists its remaini
 
 Keep the complete list of roles and the original filenames, groups, root names and verification settings. Relative paths cannot leave their root. A local override cannot authorize another executable, relax signature checks or add peer roles. See [the trial example](PLAYBOOK.md#try-a-different-receiver-layout).
 
-Stable and Preview use exact version manifests from the embedded release catalog. Internal and Peer take the available versions, sizes and hashes from the chosen source and fill in the receiver’s manifest. All four use the same target checks and verified placement code. The internal client remains independent of the public catalog. The receiver records the reviewed layout for verification, pending files and offline repair. Editing the override only affects a fresh review.
+**Check online** reads the live channel list and checks the selected Hub bundle. Internal and Peer take the available versions, sizes and hashes from the chosen source and fill in the receiver’s manifest. The receiver records the reviewed layout for verification, pending files and offline repair. Editing the override only affects a fresh review.
 
 ### Published channels and automation
 
-Use `gui --config <test-state-file> --feed <http-or-https-url> --no-self-update` to open a window with isolated state and a test feed. Local pulls start in the window. With a saved local source, `status`, `verify` and `repair` work without a public catalog. An unqualified `check` or `update` refuses to switch that installation to a public channel.
+Use `gui --config <test-state-file> --feed <http-or-https-url> --no-self-update` to open a window with isolated state and a test feed for the embedded catalog. `--feed` does not redirect the live Hub channel list. With a saved local source, `status`, `verify` and `repair` work without a public catalog. An unqualified `check` or `update` refuses to switch that installation to a public channel.
 
-To return to a published channel, finish pending work, open a client with the embedded catalog with the **same config**, select Stable or Preview, and review the switch. For automation, use `update halrad.mbxhub.core --channel stable --switch-channel` with that client and config.
+For a live channel change, follow [Switch between Stable and Preview](#switch-between-stable-and-preview). For command-line automation, use a [client with the embedded catalog](PLAYBOOK.md#2-prepare-the-carrier) and the same config. For example, `update halrad.mbxhub.core --channel stable --switch-channel` requests the catalog’s Stable build. At the same version, each installed Hub and Shell file must match its catalog hash.
 
 | Command | Behavior |
 |---|---|
@@ -161,7 +175,7 @@ State defaults to `%LOCALAPPDATA%\MBXDist\mbxdist-state.json`. Each config has i
 
 A published client checks for a newer signed client before public `check` or `update` operations and when applying a public channel in the window. The downloaded client must carry the expected signature, name itself as MBXDist, and state the version it was published as, or it is discarded. An unreachable feed leaves it using its current embedded recommendation. Use `--no-self-update` when deliberately working offline. Ordinary development builds do not replace themselves.
 
-Installed versions newer than the recommendation are `ahead` and are **never automatically downgraded**. To deliberately switch from newer Preview to older Stable, select Stable and click the version-specific action in the window, or run `update halrad.mbxhub.core --channel stable --switch-channel`. Ordinary `--yes` is not downgrade permission. Interrupted switches retain their original channel, version, and explicit switch intent for retry. Finish pending work before selecting another channel.
+An installed version newer than the catalog recommendation is `ahead`. Neither `--switch-channel` nor `--yes` permits a downgrade. Finish any pending update before [switching channels](#switch-between-stable-and-preview).
 
 Verification and repair use trusted metadata for the installed version independently of the selected recommendation. Missing metadata is a verification failure. A config cannot silently move an existing installation to another folder: use a separate config for a second installation.
 
