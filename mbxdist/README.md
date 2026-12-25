@@ -91,6 +91,10 @@ For the first installation, click **Install…** at the bottom of the window, ch
 
 Choose **Verify installed files**. If an application holds a file open, close it and choose **Finish update**. Verified staging in `<config>.work` can finish offline. CLI `repair` can restore the recorded build from the cache or a source still offering those exact bytes. Run with administrator rights, `repair` does not finish a pending update that comes from a folder: review it in the window and click **Finish update**, or run `repair` without administrator rights.
 
+If **Finish update** cannot finish, for example because the installed files changed after the update was saved, the saved update is kept and the window says so. Click **Refresh** to compare the files that are there now, then **Update** to replace the saved update with that comparison. Copies the saved update staged are retired. A pending file it did not stage is left where it is.
+
+A file that an earlier update installed stays recorded when a later update leaves it out, and **Verify installed files** and `verify` still check it. `repair` restores only the files of the recorded update; a file from an earlier one is restored by updating from a build that includes it. A file that has been removed from its folder is dropped from the record at the next update.
+
 ### Configure the receiver’s manifest
 
 Most installations need no extra files. Use the window for one-off folder choices. To reuse a different build layout, copy [mbxhub.manifest.json](src/MBXDist.Core/Embedded/mbxhub.manifest.json) to `<config>.manifest.json` on the receiver. The default location is `%LOCALAPPDATA%\MBXDist\mbxdist-state.json.manifest.json`. For `--config C:\Trial\state.json`, use `C:\Trial\state.json.manifest.json`. Click **Refresh** to review the result.

@@ -151,9 +151,37 @@ public sealed partial class DistributionService
         SourceInventory inventory, bool cast, bool go, ComponentFolders? folders = null, bool trueDat = false, bool diffyCat = false)
         => PlanReplication(config, destination, source, inventory, cast, go, folders, trueDat, diffyCat, null);
 
+    // What stays recorded from the saved installation when the next update leaves a file out. A file that is
+    // gone from its folder is dropped. One from an update that never finished counts only if it is in place.
+    private List<KeptFile> KeptAfter(ReplicationState? saved, List<SourceComponent> chosen)
+    {
+        var kept = new List<KeptFile>();
+        if (saved is null) return kept;
+        var earlier = saved.Components.Select(file => (Entry: new KeptFile(file, saved.FolderFor(file.Id)), Proven: !saved.Pending))
+            .Concat(saved.Kept.Select(entry => (Entry: entry, Proven: true)));
+        foreach (var (entry, proven) in earlier)
+        {
+            if (chosen.Any(file => file.Id == entry.File.Id)) continue;
+            bool there = false;
+            try { there = File.Exists(entry.Path) && (proven || ReadInstalled(entry.File.Id, entry.Path) == entry.File); }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                System.Diagnostics.Trace.TraceWarning("Cannot read {0}. {1}", entry.Path, ex.Message);
+            }
+            if (there) kept.Add(entry);
+            else System.Diagnostics.Trace.TraceInformation("{0} is not in this update and is not at {1}. It is no longer recorded.",
+                entry.File.FileName, entry.Folder);
+        }
+        if (kept.Count > 0)
+            System.Diagnostics.Trace.TraceInformation("Still recorded from an earlier update: {0}.", string.Join(", ", kept.Select(k => k.File.FileName)));
+        return kept;
+    }
+
+    // replacePending: the saved update is set aside for this comparison. Its own pending copies are retired
+    // when the new plan is applied. A pending file it did not save is left where it is.
     internal ReplicationPlan PlanReplication(string config, string destination, IReplicationSource source,
         SourceInventory inventory, bool cast, bool go, ComponentFolders? folders, bool trueDat, bool diffyCat,
-        Dictionary<string, string>? excluded)
+        Dictionary<string, string>? excluded, bool replacePending = false)
     {
         folders ??= new();
         var layout = (source as FolderSource)?.Layout ?? folders.Layout ?? InstallManifest.Default;
@@ -183,7 +211,7 @@ public sealed partial class DistributionService
         var fingerprint = Fingerprint(config);
         var state = new StateStore(config).Load();
         var saved = state.Replication;
-        if (excluded is not null && saved?.Pending == true)
+        if (excluded is not null && saved?.Pending == true && !replacePending)
             throw new InvalidOperationException("Finish the pending files before starting a new update.");
         // Every file is listed, compared, installed and verified on its own. One held file never holds another.
         bool Wanted(string id) => excluded?.ContainsKey(id) != true && layout.Group(id) switch
@@ -198,7 +226,10 @@ public sealed partial class DistributionService
         var chosen = inventory.Components.Where(c => Wanted(c.Id)).ToList();
         var before = new Dictionary<string, string?>();
         var intent = new ReplicationState(hubId, folder, inventory.Name, root, cast, go, inventory.SnapshotId, chosen, before, true)
-        { Folders = folders, TrueDat = trueDat, DiffyCat = diffyCat, HubAddress = (source as PeerSource)?.Hub.Address };
+        {
+            Folders = folders, TrueDat = trueDat, DiffyCat = diffyCat, HubAddress = (source as PeerSource)?.Hub.Address,
+            Kept = KeptAfter(saved, chosen)
+        };
         if (excluded is not null)
         {
             // Check each destination before admitting the file into the operation.
@@ -214,7 +245,7 @@ public sealed partial class DistributionService
                 }
             }
             if (chosen.Any(c => excluded.ContainsKey(c.Id)))
-                return PlanReplication(config, destination, source, inventory, cast, go, folders, trueDat, diffyCat, excluded);
+                return PlanReplication(config, destination, source, inventory, cast, go, folders, trueDat, diffyCat, excluded, replacePending);
         }
         var package = new ReplicationPackage(intent);
         CheckOwnership(state, intent, package);
@@ -284,7 +315,8 @@ public sealed partial class DistributionService
                     if (File.Exists(path + ".pending"))
                     {
                         var pending = Read(id, path + ".pending", intent);
-                        if (independent)
+                        // A copy the saved update staged is retired or reused when that update is replaced.
+                        if (independent && !(replacePending && saved?.Pending == true && saved.Components.Contains(pending)))
                         {
                             excluded![id] = "Pending file needs attention";
                             continue;
@@ -322,7 +354,7 @@ public sealed partial class DistributionService
         }
         // Replan without the held files.
         if (excluded is not null && chosen.Any(c => excluded.ContainsKey(c.Id)))
-            return PlanReplication(config, destination, source, inventory, cast, go, folders, trueDat, diffyCat, excluded);
+            return PlanReplication(config, destination, source, inventory, cast, go, folders, trueDat, diffyCat, excluded, replacePending);
         if (adopting.Count > 0) warnings.Add($"Adopt the existing files at the locations shown? {string.Join(", ", adopting)}");
         if (fingerprint != Fingerprint(config)) throw new IOException("Installation state changed. Review it again.");
         return new(config, fingerprint, source, intent, items, changed && chosen.Count > 0,
@@ -364,6 +396,22 @@ public sealed partial class DistributionService
             }
             catch (Exception ex) { error = ex.Message; }
             checks.Add(new(file.Id, installed, file.ProductVersion, error is null ? "verified" : "unverified", error));
+        }
+        // Files an earlier update installed are checked where they are. The recorded update does not hold them.
+        foreach (var kept in intent.Kept)
+        {
+            string? error = null;
+            string? installed = null;
+            try
+            {
+                var actual = File.Exists(kept.Path) ? ReadInstalled(kept.File.Id, kept.Path) : null;
+                installed = actual?.ProductVersion;
+                if (actual != kept.File)
+                    error = (actual is null ? "Missing file" : "Installed identity or hash differs")
+                        + ". An earlier update installed it and the recorded update does not include it. Update from a build that includes it.";
+            }
+            catch (Exception ex) { error = ex.Message; }
+            checks.Add(new(kept.File.Id, installed, kept.File.ProductVersion, error is null ? "verified" : "unverified", error));
         }
         bool changes = intent.Pending || checks.Any(x => x.Detail is not null);
         string message = string.Join(Environment.NewLine, checks.Select(c => $"{c.Id}: {c.Detail ?? c.Status}"));
@@ -432,7 +480,8 @@ public sealed partial class DistributionService
         saved.HubId == reviewed.HubId && saved.HubAddress == reviewed.HubAddress && saved.Folder == reviewed.Folder
         && saved.Name == reviewed.Name && saved.Destination == reviewed.Destination && saved.SnapshotId == reviewed.SnapshotId
         && saved.Cast == reviewed.Cast && saved.Go == reviewed.Go && saved.TrueDat == reviewed.TrueDat && saved.DiffyCat == reviewed.DiffyCat
-        && saved.Components.SequenceEqual(reviewed.Components) && saved.Previous.Count == reviewed.Previous.Count
+        && saved.Components.SequenceEqual(reviewed.Components) && saved.Kept.SequenceEqual(reviewed.Kept)
+        && saved.Previous.Count == reviewed.Previous.Count
         && saved.Previous.All(old => reviewed.Previous.TryGetValue(old.Key, out var hash) && hash == old.Value)
         && (saved.Folders with { Layout = null }) == (reviewed.Folders with { Layout = null })
         && (saved.Folders.Layout ?? InstallManifest.Default).SameLayout(reviewed.Folders.Layout ?? InstallManifest.Default);
@@ -590,7 +639,15 @@ public sealed partial class DistributionService
             {
                 var path = PathOf(previous) + ".pending";
                 if (!File.Exists(path)) continue;
-                RequireMatch(path, previous, state.Replication!);
+                // Only a copy the old operation staged is its to retire. Any other pending file stays where it is.
+                bool staged;
+                try { staged = Read(previous.Id, path, state.Replication!) == previous; }
+                catch (InvalidDataException) { staged = false; }
+                if (!staged)
+                {
+                    Log("Warning", $"Left {previous.FileName}.pending in place. The unfinished update did not save it.");
+                    continue;
+                }
                 var backup = CachePath(config, previous);
                 FileLock.AtomicReplace(path, backup);
                 RequireMatch(backup, previous, state.Replication!);
@@ -646,12 +703,15 @@ public sealed partial class DistributionService
                 foreach (var path in temporary) if (File.Exists(path)) File.Delete(path);
             }
             foreach (var file in intent.Components) RequireMatch(PathOf(file), file, intent);
-            var core = intent.Components.Where(f => f.Id is "hub" or "shell").ToList();
+            // The package record names both core files, including one this update left out.
+            var core = intent.Components.Select(f => (File: f, Target: PathOf(f)))
+                .Concat(intent.Kept.Select(k => (k.File, Target: k.Path)))
+                .Where(f => f.File.Id is "hub" or "shell").ToList();
             if (core.Count > 0) state.Packages[CoreId] = new PackageState
             {
-                Version = (core.Find(f => f.Id == "hub") ?? core[0]).Version,
+                Version = (core.Find(f => f.File.Id == "hub").File ?? core[0].File).Version,
                 InstalledAt = DateTime.UtcNow.ToString("o"),
-                Resources = core.Select(f => new ResourceState { Filename = f.FileName, Target = PathOf(f), Sha256 = f.Sha256 }).ToList()
+                Resources = core.Select(f => new ResourceState { Filename = f.File.FileName, Target = f.Target, Sha256 = f.File.Sha256 }).ToList()
             };
             state.Replication = intent with { Pending = false };
             store.Save(state);

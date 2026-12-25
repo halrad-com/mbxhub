@@ -220,6 +220,11 @@ public sealed partial class InstallerForm : Form
         };
         _review.Click += async (_, _) =>
         {
+            if (_replaceOffered && _state.Replication?.Pending == true && !_replacing)
+            {
+                _replacing = true;
+                System.Diagnostics.Trace.TraceInformation("The saved update did not finish. Comparing the current files to replace it.");
+            }
             _rescan = true;
             await ReviewAsync();
         };
@@ -472,10 +477,16 @@ public sealed partial class InstallerForm : Form
         _installed.Text = saved?.Pending == true
             ? $"Update ready    {build}\nDestination    {saved.Destination}"
             : state.Packages.TryGetValue(Package, out var package) ? $"Recorded installation   {package.Version}" : "";
+        if (saved?.Pending != true) _replaceOffered = _replacing = false;
         _resume.Visible = saved?.Pending == true;
-        _apply.Visible = saved?.Pending != true;
+        _apply.Visible = saved?.Pending != true || _replacing;
         _verify.Visible = _inputs.Visible && saved is not null;
     }
+
+    // A saved update that Finish update could not finish can be replaced: Refresh then compares the files that
+    // are there now, and applying that comparison retires the saved update.
+    private bool _replaceOffered, _replacing;
+    private bool PendingHeld => _state.Replication?.Pending == true && !_replacing;
 
     private void CancelReview()
     {
@@ -493,7 +504,7 @@ public sealed partial class InstallerForm : Form
         CancelReview();
         _summary.Rows.Clear();
         _locations.Text = "";
-        if (_state.Replication?.Pending == true)
+        if (PendingHeld)
         {
             _apply.Visible = false;
             _locations.Text = _installed.Text;
@@ -639,6 +650,7 @@ public sealed partial class InstallerForm : Form
         bool refreshLocal = false;
         string? pendingMessage = null;
         bool verified = false;
+        bool resumeFailed = false;
         try
         {
             var progress = new Progress<InstallProgress>(p => { if (_presenter.Busy) _status.Text = p.Message; });
@@ -661,7 +673,12 @@ public sealed partial class InstallerForm : Form
             _status.Text = result.Text;
             if (result.ExitCode == 20) _summary.Rows.Clear();
         }
-        catch (Exception ex) { _status.Text = ex.Message; }
+        catch (Exception ex)
+        {
+            _status.Text = ex.Message;
+            resumeFailed = operation == Operation.Resume;
+            if (resumeFailed) System.Diagnostics.Trace.TraceWarning("Finish update failed. {0}", ex.Message);
+        }
         finally
         {
             _presenter.EndApply();
@@ -675,6 +692,12 @@ public sealed partial class InstallerForm : Form
             await ReadStateAsync();
             if (IsDisposed) return;
             _inputs.Enabled = _actions.Enabled = true;
+            // The saved update stays as it is. Refresh is the way to a comparison of the files that are there now.
+            if (resumeFailed && _state.Replication?.Pending == true && _sources.SelectedItem is string)
+            {
+                _replaceOffered = true;
+                _status.Text += "\nThe saved update is kept. To compare the files that are there now and replace it, click Refresh.";
+            }
             if (pendingMessage is not null)
             {
                 if (_state.Replication?.Pending == true) _locations.Text = _installed.Text;

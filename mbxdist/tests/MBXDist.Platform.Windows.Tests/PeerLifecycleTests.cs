@@ -334,6 +334,93 @@ public sealed class PeerLifecycleTests : IDisposable
         _service.PlanReplication(Config, Plugins, source, await source.ReadInventoryAsync(default), false, false,
             null, false, false, new Dictionary<string, string>(source.Unavailable));
 
+    // The window's comparison: each file on its own, and one left out the way the window leaves out a file it cannot place.
+    private ReplicationPlan ReviewEach(string? left = null, bool replacePending = false)
+    {
+        var excluded = new Dictionary<string, string>();
+        if (left is not null) excluded[left] = "Left out";
+        return _service.PlanReplication(Config, Plugins, _source, _source.Inventory, false, false, null, false, false, excluded, replacePending);
+    }
+
+    [Fact]
+    public async Task A_file_left_out_of_a_later_update_is_still_recorded_and_verified()
+    {
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(ReviewEach())).ExitCode);
+        _source.Build = "B";
+        var later = ReviewEach("shell");
+        Assert.Equal(["hub"], later.Intent.Components.Select(file => file.Id));
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(later)).ExitCode);
+
+        var state = new StateStore(Config).Load();
+        Assert.Equal(Record("shell", "A"), Assert.Single(state.Replication!.Kept).File);
+        Assert.Equal(["MBXHub.exe", "mb_MBXHub.dll"], state.Packages["halrad.mbxhub.core"].Resources.Select(r => r.Filename).Order(StringComparer.Ordinal));
+        Assert.Equal(0, (await Run("verify")).ExitCode);
+
+        File.WriteAllText(Target("shell"), "shell:X");
+        var changed = await Run("verify");
+        Assert.Equal(30, changed.ExitCode);
+        Assert.Contains("shell", changed.Text);
+    }
+
+    [Fact]
+    public async Task A_record_saved_before_files_were_kept_still_loads_and_verifies()
+    {
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(ReviewEach())).ExitCode);
+        var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Config))!;
+        Assert.True(saved["replication"]!.AsObject().Remove("kept"));
+        File.WriteAllText(Config, saved.ToJsonString());
+
+        Assert.Empty(new StateStore(Config).Load().Replication!.Kept);
+        Assert.Equal(0, (await Run("verify")).ExitCode);
+    }
+
+    [Fact]
+    public async Task A_file_from_an_earlier_update_that_is_gone_is_no_longer_recorded()
+    {
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(ReviewEach())).ExitCode);
+        _source.Build = "B";
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(ReviewEach("shell"))).ExitCode);
+        File.Delete(Target("shell"));
+        Assert.Equal(30, (await Run("verify")).ExitCode);
+
+        _source.Build = "C";
+        var next = ReviewEach("shell");
+        Assert.Empty(next.Intent.Kept);
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(next)).ExitCode);
+        Assert.Equal(0, (await Run("verify")).ExitCode);
+    }
+
+    [Fact]
+    public async Task A_saved_update_that_no_longer_fits_is_replaced_from_a_fresh_comparison()
+    {
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(ReviewEach())).ExitCode);
+        _source.Build = "B";
+        using (File.Open(Target("shell"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Equal(20, (await _service.ApplyReplicationAsync(ReviewEach())).ExitCode);
+        Assert.True(new StateStore(Config).Load().Replication!.Pending);
+
+        // Another build is put in place by hand while the saved update waits.
+        File.WriteAllText(Target("hub"), "hub:C");
+        File.WriteAllText(Target("shell"), "shell:C");
+        await Assert.ThrowsAsync<VerificationException>(() => _service.ResumeReplicationAsync(Config));
+
+        _source.Build = "C";
+        // The window's own comparison stays shut while an update is saved, unless it is asked to replace it.
+        Assert.Throws<InvalidOperationException>(() => ReviewEach());
+        var fresh = ReviewEach(replacePending: true);
+        Assert.True(fresh.HasChanges);
+        Assert.Null(fresh.Blocker);
+        Assert.Equal(0, (await _service.ApplyReplicationAsync(fresh)).ExitCode);
+
+        var state = new StateStore(Config).Load();
+        Assert.False(state.Replication!.Pending);
+        Assert.Equal([Record("hub", "C"), Record("shell", "C")], state.Replication.Components);
+        Assert.False(File.Exists(Target("hub") + ".pending"));
+        Assert.False(File.Exists(Target("shell") + ".pending"));
+        Assert.Equal("hub:C", File.ReadAllText(Target("hub")));
+        Assert.Equal(0, (await Run("verify")).ExitCode);
+    }
+
     private void RecordInstall(ReplicationState record)
     {
         var state = new LocalState { TargetRoots = { ["musicbee-plugins"] = Plugins } };

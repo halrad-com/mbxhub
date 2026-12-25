@@ -405,7 +405,7 @@ public sealed partial class InstallerForm
     private async Task ReviewLocalAsync(int revision, string destination, CancellationToken token)
     {
         // Receiver preferences win over the template. Never reload defaults into pending work.
-        if (_state.Replication?.Pending != true)
+        if (!PendingHeld)
         {
             var layout = await Task.Run(() => InstallManifest.Load(_config), token);
             if (token.IsCancellationRequested) return;
@@ -447,7 +447,7 @@ public sealed partial class InstallerForm
         }
         else
         {
-            if (_presenter.SourceFolder.Length == 0 && _state.Replication?.Pending != true)
+            if (_presenter.SourceFolder.Length == 0 && !PendingHeld)
             {
                 _status.Text = "Looking for a build near MBXDist…";
                 var layout = _folders.Layout ?? InstallManifest.Default;
@@ -522,8 +522,9 @@ public sealed partial class InstallerForm
         // Pass saved choices through even when the source omits an optional file.
         bool cast = _cast.Checked, go = _go.Checked;
         var folders = _folders;
+        bool replacing = _replacing && _state.Replication?.Pending == true;
         var plan = await Task.Run(() => _service.PlanReplication(_config, destination, source, inventory, cast, go,
-            folders, trueDat, diffyCat, excluded), token);
+            folders, trueDat, diffyCat, excluded, replacing), token);
         if (token.IsCancellationRequested || !_presenter.CurrentReview(revision)) return;
         ShowFiles(inventory, plan, excluded);
         // Without a receiver's manifest, list everything found in the folder.
@@ -541,12 +542,15 @@ public sealed partial class InstallerForm
         var uncertain = changes.Any(item => item.Action.StartsWith("Downgrade", StringComparison.Ordinal)
             || item.Action.StartsWith("Replace", StringComparison.Ordinal));
         var blocked = plan.Blocker ?? (uncertain ? "The source is older or cannot be confirmed as newer. No files will be replaced." : null);
-        var ready = plan.HasChanges && changes.Length > 0;
+        // Replacing a saved update is a change of its own, even when every file compared is already in place.
+        var ready = plan.HasChanges && (changes.Length > 0 || replacing);
         var direct = InstallerPresenter.CanApplyFromSummary(plan, _state);
         _apply.Text = changes.Any(item => item.Action == "Install") ? "&Install…" : direct || !ready ? "&Update" : "&Update…";
         _apply.Enabled = _presenter.AcceptReview(revision, ready, blocked);
         if (_apply.Enabled) _replication = plan;
-        _status.Text = blocked ?? (!ready
+        _status.Text = blocked ?? (replacing && ready
+            ? "Click Update to replace the saved update with this comparison. To finish the saved update instead, click Finish update."
+            : !ready
             ? omitted ? "No updates to apply. Check the results above." : "Everything is up to date."
             : changes.Any(item => item.Action.EndsWith("(locked)", StringComparison.Ordinal))
                 ? "Click Update. You’ll be asked before MusicBee and its Shell close."

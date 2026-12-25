@@ -25,7 +25,17 @@ public sealed record ReplicationState(string? HubId, string? Folder, string Name
     // The host and port the Hub answered from when this build was reviewed. Null for a folder
     // and for a record saved without one.
     public string? HubAddress { get; init; }
+    // Files an earlier update installed and verified that this one leaves out. They stay recorded,
+    // so a verify still checks them.
+    public List<KeptFile> Kept { get; init; } = new();
     public string FolderFor(string id) => Folders.For(Destination, id);
+}
+
+// One file from an earlier update: the build that was verified, and the folder it is in.
+public sealed record KeptFile(SourceComponent File, string Folder)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Path => System.IO.Path.Combine(Folder, File.FileName);
 }
 
 // Store the receiver's choices, never a path supplied by a build or a peer.

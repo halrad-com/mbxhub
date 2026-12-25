@@ -41,7 +41,12 @@ public sealed class StateStore
                     || !local.Previous.TryGetValue(c.Id, out var old) || old is not null && !Hash(old))
                 || local.Components.Select(c => c.Id).Distinct().Count() != local.Components.Count
                 || local.TrueDat != local.Components.Any(c => c.Id == "truedat" || SourceComponent.HelperIds.Contains(c.Id))
-                || local.DiffyCat != local.Components.Any(c => c.Id == "diffycat"))
+                || local.DiffyCat != local.Components.Any(c => c.Id == "diffycat")
+                || local.Kept is null
+                || local.Kept.Any(k => k?.File is not { } f || !SourceComponent.FolderIds.Contains(f.Id) || !Hash(f.Sha256)
+                    || f.Size <= 0 || string.IsNullOrWhiteSpace(f.Version) || string.IsNullOrWhiteSpace(f.ProductVersion)
+                    || !Path.IsPathFullyQualified(k.Folder ?? "") || local.Components.Any(c => c.Id == f.Id))
+                || local.Kept.Select(k => k.File.Id).Distinct().Count() != local.Kept.Count)
                 throw new InvalidDataException("Invalid replication record.");
         }
         return state;
