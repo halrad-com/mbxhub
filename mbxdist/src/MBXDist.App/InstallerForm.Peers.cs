@@ -380,6 +380,28 @@ public sealed partial class InstallerForm
         _details.Text = "";
     }
 
+    private static bool HasHubAndShell(FolderSource build) =>
+        File.Exists(build.PathFor("hub")) && File.Exists(build.PathFor("shell"));
+
+    private static string? FindBundledBuild(string appFolder, string config)
+    {
+        try
+        {
+            var layout = InstallManifest.Load(config);
+            var folder = FeedValidation.UnderRoot(appFolder, layout.SourceFolder);
+            if (!Directory.Exists(folder)) return null;
+            var build = new FolderSource(folder, layout);
+            if (!HasHubAndShell(build)) return null;
+            System.Diagnostics.Trace.TraceInformation("Using the bundled build in {0}.", build.Root);
+            return build.Root;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            System.Diagnostics.Trace.TraceInformation("Keeping the saved source. {0}", ex.Message);
+            return null;
+        }
+    }
+
     internal static string? FindBuildFolder(string appFolder, string workingFolder, InstallManifest layout, CancellationToken token)
     {
         var starts = new[] { appFolder, workingFolder }.Select(Path.TrimEndingDirectorySeparator).ToArray();
@@ -390,7 +412,7 @@ public sealed partial class InstallerForm
             try
             {
                 var build = FolderSource.FromSelection(folder, layout);
-                if (!File.Exists(build.PathFor("hub")) || !File.Exists(build.PathFor("shell"))) continue;
+                if (!HasHubAndShell(build)) continue;
                 System.Diagnostics.Trace.TraceInformation("Found a local build in {0}.", build.Root);
                 return build.Root;
             }

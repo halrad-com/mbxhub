@@ -265,6 +265,14 @@ public sealed partial class InstallerForm : Form
                 _sources.SelectedItem = draft is null
                     ? InstallerPresenter.InitialSource(releases, _state, options.Channel)
                     : draft.Peer ? InstallerPresenter.Peer : InstallerPresenter.Internal;
+                // Only the package we opened can override a saved source, and only at startup.
+                if (_sources.SelectedItem is InstallerPresenter.Internal && _presenter.SourceFolder.Length != 0
+                    && _state.Replication?.Pending != true && _state.PendingChannel is null && _state.InProgress.Count == 0)
+                {
+                    var bundled = await Task.Run(() => FindBundledBuild(AppContext.BaseDirectory, _config));
+                    if (IsDisposed) return;
+                    if (bundled is not null) _presenter.SelectSourceFolder(bundled);
+                }
                 // Resolve a root remembered during setup. Never move a recorded installation.
                 var initial = _presenter.Destination;
                 if (initial.Length != 0 && InstallerPreferences.OwnedDestination(_state) is null)
