@@ -45,6 +45,7 @@ public sealed partial class InstallerForm : Form
     };
     private readonly Button _review = new() { Text = "&Refresh", AutoSize = true };
     private readonly Button _resume = new() { Text = "&Finish update", AutoSize = true };
+    private readonly Button _discard = new() { Text = "&Discard saved update…", Visible = false, AutoSize = true };
     private readonly Button _verify = new() { Text = "&Verify installed files", AutoSize = true };
     private readonly Label _installed = Note("Installed build");
     private readonly Label _available = Note("Published builds");
@@ -177,7 +178,8 @@ public sealed partial class InstallerForm : Form
             ColumnCount = 1, Padding = new Padding(16, 6, 16, 10)
         };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _actions.Controls.AddRange([_apply, _resume, _review, _settings, _verify]);
+        _actions.Controls.AddRange([_apply, _resume, _review, _discard, _settings, _verify]);
+        _discard.Click += async (_, _) => await RunOperationAsync(Operation.Discard);
         _settings.Click += (_, _) => ShowSettings(!_inputs.Visible);
         footer.Controls.Add(_progress);
         footer.Controls.Add(_status);
@@ -220,10 +222,12 @@ public sealed partial class InstallerForm : Form
         };
         _review.Click += async (_, _) =>
         {
-            if (_replaceOffered && _state.Replication?.Pending == true && !_replacing)
+            if (PendingHeld)
             {
                 _replacing = true;
-                System.Diagnostics.Trace.TraceInformation("The saved update did not finish. Comparing the current files to replace it.");
+                _review.Text = "&Refresh";
+                _discard.Visible = true;
+                System.Diagnostics.Trace.TraceInformation("Comparing the current files. The saved update is still available.");
             }
             _rescan = true;
             await ReviewAsync();
@@ -473,19 +477,19 @@ public sealed partial class InstallerForm : Form
         _state = state;
         _rescan = true;
         var saved = state.Replication;
-        var build = saved?.Components.FirstOrDefault(c => c.Id == "hub")?.ProductVersion;
         _installed.Text = saved?.Pending == true
-            ? $"Update ready    {build}\nDestination    {saved.Destination}"
+            ? $"{DistributionService.PendingSummary(saved)}\nDestination    {saved.Destination}"
             : state.Packages.TryGetValue(Package, out var package) ? $"Recorded installation   {package.Version}" : "";
-        if (saved?.Pending != true) _replaceOffered = _replacing = false;
+        if (saved?.Pending != true) _replacing = false;
+        _review.Text = PendingHeld ? "&Review current files" : "&Refresh";
+        _discard.Visible = _replacing;
         _resume.Visible = saved?.Pending == true;
         _apply.Visible = saved?.Pending != true || _replacing;
         _verify.Visible = _inputs.Visible && saved is not null;
     }
 
-    // A saved update that Finish update could not finish can be replaced: Refresh then compares the files that
-    // are there now, and applying that comparison retires the saved update.
-    private bool _replaceOffered, _replacing;
+    // Comparing current files never cancels the saved update. Only applying or explicitly discarding does.
+    private bool _replacing;
     private bool PendingHeld => _state.Replication?.Pending == true && !_replacing;
 
     private void CancelReview()
@@ -508,7 +512,7 @@ public sealed partial class InstallerForm : Form
         {
             _apply.Visible = false;
             _locations.Text = _installed.Text;
-            _status.Text = "Choose Finish update. If MusicBee needs to restart, you’ll be asked first.";
+            _status.Text = "Choose Finish update to continue, or Review current files if the installation has changed.";
             return;
         }
         _apply.Visible = _sources.SelectedItem is not null;
@@ -568,16 +572,22 @@ public sealed partial class InstallerForm : Form
         return await _service.ApplyAsync(plan, progress);
     }
 
-    private enum Operation { Apply, Resume, Verify }
+    private enum Operation { Apply, Resume, Verify, Discard }
 
     private async Task<DistributionResult> OfferRestartAsync(DistributionResult pending, InstallPlan? published,
         ReplicationState? intent, IProgress<InstallProgress> progress)
     {
         var destination = published?.Request.Destination ?? intent?.Destination;
         if (destination is null) return pending;
-        if (published is null && (intent is null || !intent.Components.Any(file =>
-            file.Id is ("hub" or "shell" or "cast" or "go") && intent.Previous.GetValueOrDefault(file.Id) != file.Sha256
-            && SameFolder(intent.FolderFor(file.Id), destination)))) return pending;
+        if (published is null)
+        {
+            var staged = new StateStore(_config).Load().Replication;
+            if (staged is not { Pending: true } || staged.SnapshotId != intent!.SnapshotId ||
+                !SameFolder(staged.Destination, destination)) return pending;
+            if (!staged.WaitingFiles().Any(f => f.Id is ("hub" or "shell" or "cast" or "go")
+                && SameFolder(staged.FolderFor(f.Id), destination)))
+                return pending with { Text = pending.Text + " Close the app using those files and choose Finish update." };
+        }
 
         // A published apply journals a new state fingerprint. Replan the same channel and version.
         // Folder and peer updates resume the exact staged build, even when the source is offline.
@@ -605,8 +615,8 @@ public sealed partial class InstallerForm : Form
 
     private async Task RunOperationAsync(Operation operation)
     {
-        var published = _plan;
-        var local = _replication;
+        var published = operation == Operation.Apply ? _plan : null;
+        var local = operation == Operation.Apply ? _replication : null;
         ReplicationState? reviewed = null;
         if (_presenter.Busy) return;
         if (operation == Operation.Apply)
@@ -638,7 +648,14 @@ public sealed partial class InstallerForm : Form
                 }
                 if (!_presenter.TryBeginApply(resumePending: true)) return;
             }
-            else if (!_presenter.TryBeginOperation()) return;
+            else
+            {
+                if (operation == Operation.Discard && (!saved.Pending ||
+                    MessageBox.Show(this, $"Discard the saved update for {saved.Destination}?\n\nInstalled files, including updates already completed, will stay in place.",
+                        "Discard saved update", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes)) return;
+                if (!_presenter.TryBeginOperation()) return;
+            }
         }
 
         CancelScan();
@@ -656,6 +673,7 @@ public sealed partial class InstallerForm : Form
             var progress = new Progress<InstallProgress>(p => { if (_presenter.Busy) _status.Text = p.Message; });
             var result = await Task.Run(() => operation switch
             {
+                Operation.Discard => Task.FromResult(_service.DiscardPending(_config, InstallerPreferences.StateKey(_state))),
                 Operation.Resume when reviewed is not null => _service.ResumeReviewedAsync(_config, reviewed, progress),
                 Operation.Resume => _service.ResumeReplicationAsync(_config, progress),
                 Operation.Verify => _service.RunAsync(CliOptions.Parse(["verify", "--config", _config, "--no-self-update"]), [], progress),
@@ -665,11 +683,11 @@ public sealed partial class InstallerForm : Form
             if (result.ExitCode == 20 && !result.HandedOff && operation != Operation.Verify)
             {
                 result = await OfferRestartAsync(result, published, local?.Intent ?? reviewed ?? _state.Replication, progress);
-                if (result.ExitCode == 20) pendingMessage = result.Text;
+                if (result.ExitCode == 20) { _replacing = false; pendingMessage = result.Text; }
             }
             handedOff = result.HandedOff;
             verified = operation == Operation.Verify && result.ExitCode == 0;
-            refreshLocal = result.ExitCode == 0 && _sources.SelectedItem is string;
+            refreshLocal = result.ExitCode == 0 && (_sources.SelectedItem is string || operation == Operation.Discard);
             _status.Text = result.Text;
             if (result.ExitCode == 20) _summary.Rows.Clear();
         }
@@ -692,12 +710,8 @@ public sealed partial class InstallerForm : Form
             await ReadStateAsync();
             if (IsDisposed) return;
             _inputs.Enabled = _actions.Enabled = true;
-            // The saved update stays as it is. Refresh is the way to a comparison of the files that are there now.
-            if (resumeFailed && _state.Replication?.Pending == true && _sources.SelectedItem is string)
-            {
-                _replaceOffered = true;
-                _status.Text += "\nThe saved update is kept. To compare the files that are there now and replace it, click Refresh.";
-            }
+            if (resumeFailed && PendingHeld)
+                _status.Text += "\nChoose Review current files to compare again or discard the saved update.";
             if (pendingMessage is not null)
             {
                 if (_state.Replication?.Pending == true) _locations.Text = _installed.Text;
@@ -707,7 +721,7 @@ public sealed partial class InstallerForm : Form
             else if (refreshLocal)
             {
                 // The journal contains only applied groups. Keep the user's choices for the next check.
-                if (operation is Operation.Apply or Operation.Resume)
+                if (operation is Operation.Apply or Operation.Resume or Operation.Discard)
                 {
                     RememberSelection();
                     ShowSettings(false);

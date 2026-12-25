@@ -31,7 +31,7 @@ internal static class MusicBeeRestart
             Text = (restart
                 ? "MBXDist will close MusicBee and its Shell, finish the update, then reopen MusicBee."
                 : "MBXDist will close the Shell and finish the update. MusicBee will stay closed.")
-                + $"\n\n{root}",
+                + $"\n\n{pending.Text}\n\n{root}",
             Buttons = { now, later },
             DefaultButton = later,
             AllowCancel = true
@@ -39,7 +39,7 @@ internal static class MusicBeeRestart
         if (TaskDialog.ShowDialog(owner, prompt) != now)
         {
             Trace.TraceInformation("Restart deferred for {0}.", root);
-            return pending with { Text = "Update saved. You can finish it later." };
+            return pending with { Text = pending.Text + " Choose Finish update when you’re ready." };
         }
 
         // Do not stop a newly launched process that was not covered by the prompt.

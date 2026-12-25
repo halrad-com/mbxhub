@@ -67,7 +67,7 @@ public sealed partial class DistributionService
                     System.Diagnostics.Trace.TraceWarning("Elevated repair refused. The pending update is from {0}.", local.Folder);
                     throw new InvalidOperationException(refused);
                 }
-                return await ResumeReplicationAsync(options.Config, progress, ct);
+                return await ReplicateAsync(options.Config, null, progress, ct, repair: true);
             }
             GuardLocalSource(options, local);
         }

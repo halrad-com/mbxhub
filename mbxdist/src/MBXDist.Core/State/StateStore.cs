@@ -22,7 +22,16 @@ public sealed class StateStore
             ?? throw new InvalidDataException("state is null");
         if (state.SchemaVersion != 1 || !Enum.IsDefined(state.Channel) || (state.PendingChannel is not null && !Enum.IsDefined(state.PendingChannel.Value)) || state.Packages is null || state.TargetRoots is null || state.InProgress is null)
             throw new InvalidDataException("unsupported or malformed state");
-        if (state.Replication is { } local)
+        if (state.BeforePending is { } previous)
+        {
+            if (state.Replication?.Pending != true || previous.Pending)
+                throw new InvalidDataException("Invalid installation saved before an update.");
+            Validate(previous);
+        }
+        if (state.Replication is { } current) Validate(current);
+        return state;
+
+        void Validate(ReplicationState local)
         {
             static bool Hash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
             var roles = local.Folder is null ? SourceComponent.Ids : SourceComponent.FolderIds;
@@ -42,14 +51,17 @@ public sealed class StateStore
                 || local.Components.Select(c => c.Id).Distinct().Count() != local.Components.Count
                 || local.TrueDat != local.Components.Any(c => c.Id == "truedat" || SourceComponent.HelperIds.Contains(c.Id))
                 || local.DiffyCat != local.Components.Any(c => c.Id == "diffycat")
+                || local.Waiting is { } waiting && (!local.Pending || waiting.Count == 0
+                    || waiting.Distinct().Count() != waiting.Count || waiting.Any(id => !local.Components.Any(c => c.Id == id)))
                 || local.Kept is null
                 || local.Kept.Any(k => k?.File is not { } f || !SourceComponent.FolderIds.Contains(f.Id) || !Hash(f.Sha256)
                     || f.Size <= 0 || string.IsNullOrWhiteSpace(f.Version) || string.IsNullOrWhiteSpace(f.ProductVersion)
+                    || k.SourceFolder is not null && (!Path.IsPathFullyQualified(k.SourceFolder) || k.SourceHubId is not null)
+                    || k.SourceHubId is not null && (!SourceComponent.Ids.Contains(f.Id) || string.IsNullOrWhiteSpace(k.SourceHubId))
                     || !Path.IsPathFullyQualified(k.Folder ?? "") || local.Components.Any(c => c.Id == f.Id))
                 || local.Kept.Select(k => k.File.Id).Distinct().Count() != local.Kept.Count)
                 throw new InvalidDataException("Invalid replication record.");
         }
-        return state;
     }
     public IDisposable AcquireLock()
     {

@@ -5,6 +5,8 @@ public sealed class LocalState
     public int SchemaVersion { get; set; } = 1;
     public ReleaseChannel Channel { get; set; } = ReleaseChannel.Stable;
     public ReplicationState? Replication { get; set; }
+    // While files are staged, keep the previous installation independent of the reviewed changes.
+    public ReplicationState? BeforePending { get; set; }
     public bool PendingSwitch { get; set; }
     public ReleaseChannel? PendingChannel { get; set; }
     public string ClientId { get; set; } = "";
@@ -28,14 +30,22 @@ public sealed record ReplicationState(string? HubId, string? Folder, string Name
     // Files an earlier update installed and verified that this one leaves out. They stay recorded,
     // so a verify still checks them.
     public List<KeptFile> Kept { get; init; } = new();
+    // A null list in a pending record means placement was interrupted before the progress checkpoint.
+    public List<string>? Waiting { get; init; }
+    public IEnumerable<SourceComponent> WaitingFiles() => Components.Where(file => Pending &&
+        (Waiting?.Contains(file.Id) ?? (Previous[file.Id] != file.Sha256)));
     public string FolderFor(string id) => Folders.For(Destination, id);
 }
 
 // One file from an earlier update: the build that was verified, and the folder it is in.
 public sealed record KeptFile(SourceComponent File, string Folder)
 {
+    // A later update can use a different source. Repair still follows the original file's rules.
+    public string? SourceFolder { get; init; }
+    public string? SourceHubId { get; init; }
+    public InstallManifest? Layout { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
-    public string Path => System.IO.Path.Combine(Folder, File.FileName);
+    public string Path => FeedValidation.UnderRoot(Folder, File.FileName);
 }
 
 // Store the receiver's choices, never a path supplied by a build or a peer.
