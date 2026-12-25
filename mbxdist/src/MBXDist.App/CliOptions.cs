@@ -13,7 +13,10 @@ public sealed class CliOptions
     public bool DryRun { get; private set; }
     public bool Yes { get; private set; }
     public bool NoSelfUpdate { get; private set; }
-    public string Feed { get; private set; } = AppInfo.DefaultFeedBaseUrl;
+    internal bool ResumeOnline { get; private set; }
+    internal string? FeedOverride { get; private set; }
+    public string Feed => FeedOverride ?? AppInfo.DefaultFeedBaseUrl;
+    internal string InstallerFeed => FeedOverride ?? UpdateSources.Current.InstallerFeed.AbsoluteUri;
     public string Config { get; private set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MBXDist", "mbxdist-state.json");
     public string? FeedRoot { get; private set; }
     public static CliOptions Parse(string[] args)
@@ -37,7 +40,8 @@ public sealed class CliOptions
                 case "--dry-run": options.DryRun = true; break;
                 case "--yes": options.Yes = true; break;
                 case "--no-self-update": options.NoSelfUpdate = true; break;
-                case "--feed": options.Feed = Value(); break;
+                case "--resume-online": options.ResumeOnline = true; break;
+                case "--feed": options.FeedOverride = Value(); break;
                 case "--config": options.Config = Path.GetFullPath(Value()); break;
                 case "--feed-root": options.FeedRoot = Path.GetFullPath(Value()); break;
                 case "--version": positional.Add("version"); break;
@@ -51,6 +55,8 @@ public sealed class CliOptions
             throw new ArgumentException("--feed must be an HTTP(S) URL without credentials");
         if (positional.Count > 0) { options.Verb = positional[0].ToLowerInvariant(); options.Words.AddRange(positional.Skip(1)); }
         else if (!Console.IsInputRedirected && !Console.IsOutputRedirected && !options.Json && !options.Yes && !options.DryRun) options.Verb = "ux";
+        if (options.ResumeOnline && (options.Verb != "gui" || !options.NoSelfUpdate))
+            throw new ArgumentException("--resume-online requires gui --no-self-update");
         if (options.SwitchChannel && (options.Verb != "update" || options.Channel is null)) throw new ArgumentException("--switch-channel requires update and an explicit --channel");
         if (options.Destination is not null && (options.Verb != "update" || !Path.IsPathFullyQualified(options.Destination))) throw new ArgumentException("--destination requires update and an absolute path");
         if (options.Verb == "ux" && positional.Count > 0)

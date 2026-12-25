@@ -106,7 +106,7 @@ public sealed partial class InstallerForm : Form
     public InstallerForm(ReleaseIndex releases, DistributionService service, CliOptions options)
     {
         _service = service; _config = options.Config; _options = options;
-        Text = "MBXHub installer";
+        Text = $"MBXHub installer   ·   MBXDist {AppInfo.Version}";
         var appIcon = new Icon(typeof(InstallerForm), "Assets.mbxdist.ico");
         Icon = appIcon;
         Disposed += (_, _) => appIcon.Dispose();
@@ -127,9 +127,12 @@ public sealed partial class InstallerForm : Form
         _summary.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
         _summary.DefaultCellStyle.Padding = new Padding(4, 7, 4, 7);
         _summary.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-        foreach (var (name, width) in new[] { ("Component", 20), ("Source", 24), ("Destination", 24), ("Result", 32) })
+        foreach (var (name, width) in new[] { ("Component", 17), ("Package", 20), ("Installed", 20), ("Result", 23), ("Online", 20) })
             _summary.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = name, FillWeight = width,
                 SortMode = DataGridViewColumnSortMode.NotSortable });
+        // Keep the existing cell indexes for folder, peer and pending reviews.
+        _summary.Columns[4].DisplayIndex = 2;
+        _summary.Columns[4].Visible = false;
         _inputs.Visible = false;
         _sources.Items.AddRange([InstallerPresenter.Peer, InstallerPresenter.Internal]);
         Row(Line(new Label { Text = "&Source", AutoSize = true, Margin = new Padding(3, 7, 8, 3) }, _sources,
@@ -175,7 +178,8 @@ public sealed partial class InstallerForm : Form
             ColumnCount = 1, Padding = new Padding(16, 6, 16, 10)
         };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _actions.Controls.AddRange([_apply, _resume, _review, _checkOnline, _discard, _settings, _verify]);
+        _actions.Controls.AddRange([_apply, _resume, _review, _checkOnline, _discard, _settings, _verify, _offlinePackage]);
+        _offlinePackage.Click += (_, _) => GetOfflinePackage();
         _checkOnline.Click += async (_, _) => await CheckOnlineAsync();
         _discard.Click += async (_, _) => await RunOperationAsync(Operation.Discard);
         _settings.Click += (_, _) => ShowSettings(!_inputs.Visible);
@@ -279,8 +283,7 @@ public sealed partial class InstallerForm : Form
                 _sources.Width = Math.Max(212, _sources.Items.Cast<object>().Max(item =>
                     TextRenderer.MeasureText(item.ToString(), _sources.Font).Width) + SystemInformation.VerticalScrollBarWidth + 16);
                 // Only the package we opened can override a saved source, and only at startup.
-                if (_sources.SelectedItem is InstallerPresenter.Internal && _presenter.SourceFolder.Length != 0
-                    && _state.Replication?.Pending != true && _state.PendingChannel is null && _state.InProgress.Count == 0)
+                if (CanCheckOnline)
                 {
                     var bundled = await Task.Run(() => FindBundledBuild(AppContext.BaseDirectory, _config));
                     if (IsDisposed) return;
@@ -298,7 +301,7 @@ public sealed partial class InstallerForm : Form
                 if (IsDisposed) return;
                 bool ask = CanCheckOnline && await LocateMusicBeeAsync();
                 if (IsDisposed) return;
-                bool online = ask && OfferOnlineCheck();
+                bool online = ask && (_options.ResumeOnline || OfferOnlineCheck());
                 // Choosing local files must not start discovery on the network.
                 if (ask && !online) _sources.SelectedItem = InstallerPresenter.Internal;
                 _loaded = _inputs.Enabled = _actions.Enabled = true;
@@ -472,7 +475,7 @@ public sealed partial class InstallerForm : Form
         bool local = _sources.SelectedItem is InstallerPresenter.Internal;
         _library.Visible = _libraryLabel.Visible = _library.Items.Count > 1 &&
             ((local || IsOnline) && _trueDat.Checked && _folders.TrueDat is null
-            || local && _diffyCat.Checked && _folders.DiffyCat is null);
+            || (local || IsOnline) && _diffyCat.Checked && _folders.DiffyCat is null);
         _libraryLabel.Text = _folders.Library is null ? "Choose a default library" : "Default library";
         _trueDatLocation.Visible = (local || IsOnline) && _trueDat.Checked && _presenter.Destination.Length > 0;
         if (!_trueDatLocation.Visible) return;
@@ -608,18 +611,6 @@ public sealed partial class InstallerForm : Form
         catch (Exception ex) { if (!token.IsCancellationRequested) _status.Text = ex.Message; }
     }
 
-    private async Task<DistributionResult> ApplyPublishedAsync(InstallPlan plan, IProgress<InstallProgress> progress)
-    {
-        if (!_options.NoSelfUpdate)
-        {
-            var channel = plan.Request.Channel.ToString().ToLowerInvariant();
-            string[] args = ["--config", _config, "--feed", _options.Feed, "--channel", channel];
-            var check = await _service.RunAsync(CliOptions.Parse(["check", .. args]), ["gui", .. args], progress);
-            if (check.HandedOff) return check;
-        }
-        return await _service.ApplyAsync(plan, progress);
-    }
-
     private enum Operation { Apply, Resume, Verify, Discard }
 
     private async Task<DistributionResult> OfferRestartAsync(DistributionResult pending, InstallPlan? published,
@@ -735,7 +726,7 @@ public sealed partial class InstallerForm : Form
                 Operation.Resume => _service.ResumeReplicationAsync(_config, progress),
                 Operation.Verify => _service.RunAsync(CliOptions.Parse(["verify", "--config", _config, "--no-self-update"]), [], progress),
                 _ when local is not null => _service.ApplyReplicationAsync(local, progress),
-                _ => ApplyPublishedAsync(published!, progress)
+                _ => _service.ApplyAsync(published!, progress)
             });
             if (result.ExitCode == 20 && !result.HandedOff && operation != Operation.Verify)
             {
@@ -787,7 +778,7 @@ public sealed partial class InstallerForm : Form
                 // A resumed online update has no live offer in a newly opened window.
                 // Leave its result visible instead of comparing an unrelated folder.
                 if (operation == Operation.Resume && !IsOnline &&
-                    _state.Replication is { LiveChannel: not null } or { LiveTrueDat: true })
+                    _state.Replication is { LiveChannel: not null } or { LiveTrueDat: true } or { PackageRoles: not null })
                 {
                     _summary.Rows.Clear();
                     _locations.Text = _installed.Text;

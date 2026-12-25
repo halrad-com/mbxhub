@@ -10,7 +10,8 @@ public enum SelfUpdateStatus
     UpToDate,       // marker version <= running version
     Staged,         // newer MBXDist downloaded + verified, ready to swap
     VerifyFailed,   // newer MBXDist downloaded but its signature or identity was rejected — fail closed
-    CheckFailed     // marker unreachable/unreadable — proceed with the running version
+    CheckFailed,    // marker unreachable/unreadable — proceed with the running version
+    Available       // marker only, no executable downloaded yet
 }
 
 public sealed record SelfUpdateResult(SelfUpdateStatus Status, string? LatestVersion, string? StagedPath, string? Error);
@@ -83,6 +84,15 @@ public sealed class SelfUpdater
 
     public async Task<SelfUpdateResult> CheckAndStageAsync(string currentVersion, string stagingDir, CancellationToken ct = default)
     {
+        var check = await CheckAsync(currentVersion, ct);
+        return check.Status == SelfUpdateStatus.Available
+            ? await StageAsync(currentVersion, check.LatestVersion!, stagingDir, ct)
+            : check;
+    }
+
+    /// <summary>Read the version marker without requesting an executable.</summary>
+    public async Task<SelfUpdateResult> CheckAsync(string currentVersion, CancellationToken ct = default)
+    {
         string latest;
         try
         {
@@ -94,16 +104,27 @@ public sealed class SelfUpdater
             return new SelfUpdateResult(SelfUpdateStatus.CheckFailed, null, null, ex.Message);
         }
 
+        return Compare(currentVersion, latest);
+    }
+
+    private static SelfUpdateResult Compare(string currentVersion, string latest)
+    {
         try
         {
-            if (PackageVersion.Parse(latest).CompareTo(PackageVersion.Parse(currentVersion)) <= 0)
-                return new SelfUpdateResult(SelfUpdateStatus.UpToDate, latest, null, null);
+            var newer = PackageVersion.Parse(latest).CompareTo(PackageVersion.Parse(currentVersion)) > 0;
+            return new SelfUpdateResult(newer ? SelfUpdateStatus.Available : SelfUpdateStatus.UpToDate, latest, null, null);
         }
         catch (FormatException ex)
         {
             return new SelfUpdateResult(SelfUpdateStatus.CheckFailed, latest, null, $"bad marker version: {ex.Message}");
         }
+    }
 
+    /// <summary>Download only the approved version, even if the marker has moved since the check.</summary>
+    public async Task<SelfUpdateResult> StageAsync(string currentVersion, string latest, string stagingDir, CancellationToken ct = default)
+    {
+        var check = Compare(currentVersion, latest);
+        if (check.Status != SelfUpdateStatus.Available) return check;
         var staged = Path.Combine(stagingDir, "mbxdist-" + latest + ".exe");
         try
         {

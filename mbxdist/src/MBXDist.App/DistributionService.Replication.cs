@@ -21,25 +21,26 @@ public sealed partial class DistributionService
     // Whether this run has administrator rights. Tests set it; nothing else does.
     internal bool Elevated { private get; init; } = Environment.IsPrivilegedProcess;
 
-    private SourceComponent ReadLiveFile(string id, string path)
+    private SourceComponent ReadLiveFile(string id, string path, string? trueDatProof)
     {
         var file = new ComponentIdentity(_signature, _policy).Read(id, path);
-        LiveTrueDat.CheckHelper(file);
+        LiveTrueDat.CheckHelper(file, trueDatProof);
         return file;
     }
 
     private SourceComponent ReadKept(KeptFile kept) =>
-        kept.SourceFolder is null && kept.SourceHubId is null && SourceComponent.IsTrueDat(kept.File.Id)
-            ? ReadLiveFile(kept.File.Id, kept.Path)
+        kept.SourceFolder is null && kept.SourceHubId is null
+            ? ReadLiveFile(kept.File.Id, kept.Path, kept.TrueDatProof)
             : ReadInstalled(kept.File.Id, kept.Path);
 
-    // Online and peer programs require the pinned publisher. Online helpers have pinned hashes.
+    // Check each file under the trust policy of the source chosen for it.
     private SourceComponent Read(string id, string path, ReplicationState intent)
     {
-        if (intent.LiveChannel is not null || intent.LiveTrueDat) return ReadLiveFile(id, path);
+        if (intent.FromOnline(id)) return ReadLiveFile(id, path, intent.TrueDatProof);
         if (FixtureReader is { } reader) return reader(id, path);
         var identity = new ComponentIdentity(_signature, _policy);
-        return intent.Folder is not null ? identity.ReadFromFolder(id, path) : identity.Read(id, path);
+        return intent.FromPackage(id) && intent.Folders.Layout?.Strict != true
+            ? identity.ReadFromFolder(id, path) : identity.Read(id, path);
     }
 
     private SourceComponent ReadInstalled(string id, string path)
@@ -85,6 +86,14 @@ public sealed partial class DistributionService
         cast &= inventory.Components.Any(f => f.Id == "cast");
         go &= inventory.Components.Any(f => f.Id == "go");
         return PlanReplication(config, destination, source, inventory, cast, go, folders, source.IncludesTrueDat, false, new());
+    }
+
+    internal ReplicationPlan PlanComparison(string config, string destination, ThreeWaySource source, ComponentFolders folders)
+    {
+        var files = source.Inventory.Components;
+        return PlanReplication(config, destination, source, source.Inventory,
+            files.Any(c => c.Id == "cast"), files.Any(c => c.Id == "go"), folders,
+            files.Any(c => SourceComponent.IsTrueDat(c.Id)), files.Any(c => c.Id == "diffycat"), null);
     }
 
     // A peer offers bytes. Only the receiver turns the selected roles into an installation manifest.
@@ -214,7 +223,9 @@ public sealed partial class DistributionService
         if (saved is null) return kept;
         var earlier = saved.Components.Select(file => (Entry: new KeptFile(file, saved.FolderFor(file.Id))
         {
-            SourceFolder = saved.Folder, SourceHubId = saved.HubId, Layout = saved.Folders.Layout
+            SourceFolder = saved.FromPackage(file.Id) ? saved.Folder : null,
+            SourceHubId = saved.HubId, Layout = saved.Folders.Layout,
+            TrueDatProof = saved.FromOnline(file.Id) && SourceComponent.IsTrueDat(file.Id) ? saved.TrueDatProof : null
         }, Proven: !saved.Pending)).Concat(saved.Kept.Select(entry => (Entry: entry, Proven: true)));
         foreach (var (entry, proven) in earlier)
         {
@@ -241,11 +252,29 @@ public sealed partial class DistributionService
         Dictionary<string, string>? excluded, bool replacePending = false)
     {
         folders ??= new();
-        var layout = (source as FolderSource)?.Layout ?? folders.Layout ?? InstallManifest.Default;
+        var comparison = source as ThreeWaySource;
+        var packageSource = comparison?.Package ?? source as FolderSource;
+        var layout = packageSource?.Layout ?? folders.Layout ?? InstallManifest.Default;
         folders = folders with { Layout = layout };
         folders.Validate();
         var live = source as LiveChannelSource;
-        if (live is not null)
+        var online = comparison?.Online ?? live;
+        var channel = comparison?.Channel ?? live?.Release?.Channel;
+        List<string>? packageRoles = null;
+        if (comparison is not null)
+        {
+            packageRoles = inventory.Components.Where(c => comparison.FromPackage(c.Id)).Select(c => c.Id).ToList();
+            inventory.ValidateComparison(packageRoles);
+            if (inventory != comparison.Inventory || excluded is not null || replacePending
+                || (packageRoles.Count == 0) != (packageSource is null)
+                || channel is not null && (!inventory.Components.Any(c => c.Id == "hub")
+                    || online?.Release is { } otherRelease && otherRelease.Channel != channel)
+                || inventory.Components.Any(c => !comparison.FromPackage(c.Id)
+                    && (online is null || !online.Inventory.Components.Contains(c)
+                        || c.Id is ("hub" or "shell") && online.Release?.Channel != channel)))
+                throw new VerificationException("Review the selected package and online files again.");
+        }
+        else if (live is not null)
         {
             inventory.ValidateLive(live.Release is not null, live.IncludesTrueDat);
             if (inventory.SnapshotId != live.Inventory.SnapshotId || trueDat != live.IncludesTrueDat
@@ -263,21 +292,21 @@ public sealed partial class DistributionService
             trueDat &= inventory.Components.Any(c => layout.Group(c.Id) == "truedat" && !excluded.ContainsKey(c.Id));
             diffyCat &= inventory.Components.Any(c => c.Id == "diffycat" && !excluded.ContainsKey(c.Id));
         }
-        else if (trueDat && !inventory.Components.Any(f => f.Id == "truedat") ||
+        else if (comparison is null && trueDat && !inventory.Components.Any(f => f.Id == "truedat") ||
             diffyCat && !inventory.Components.Any(f => f.Id == "diffycat"))
             throw new InvalidDataException("The selected tools are missing from the build.");
         if (!Path.IsPathFullyQualified(destination) || !Directory.Exists(destination))
             throw new DirectoryNotFoundException("Choose an existing Plugins folder.");
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
-        var folder = (source as FolderSource)?.Root;
+        var folder = packageSource?.Root;
         if (string.Equals(root, folder, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Choose different source and destination folders.");
-        string? hubId = folder is null && live is null ? inventory.HubId : null;
+        string? hubId = folder is null && live is null && comparison is null ? inventory.HubId : null;
         var fingerprint = Fingerprint(config);
         var state = new StateStore(config).Load();
-        if (live?.Release is { } selectedRelease) CheckLiveChoice(state, selectedRelease.Channel);
+        if ((channel ?? online?.Release?.Channel) is { } selectedChannel) CheckLiveChoice(state, selectedChannel);
         var saved = state.Replication;
-        if (excluded is not null && saved?.Pending == true && !replacePending)
+        if ((comparison is not null || excluded is not null) && saved?.Pending == true && !replacePending)
             throw new InvalidOperationException("Finish the pending files before starting a new update.");
         // Every file is listed, compared, installed and verified on its own. One held file never holds another.
         bool Wanted(string id) => excluded?.ContainsKey(id) != true && layout.Group(id) switch
@@ -290,10 +319,15 @@ public sealed partial class DistributionService
             _ => throw new InvalidDataException($"Unknown installation group for {id}.")
         };
         var chosen = inventory.Components.Where(c => Wanted(c.Id)).ToList();
+        if (comparison is not null && chosen.Count != inventory.Components.Count)
+            throw new VerificationException("The selected files changed. Review the comparison again.");
+        bool liveTrueDat = online is not null && chosen.Any(c => SourceComponent.IsTrueDat(c.Id)
+            && packageRoles?.Contains(c.Id) != true);
         var before = new Dictionary<string, string?>();
         var intent = new ReplicationState(hubId, folder, inventory.Name, root, cast, go, inventory.SnapshotId, chosen, before, true)
         {
-            LiveChannel = live?.Release?.Channel, LiveTrueDat = live?.IncludesTrueDat == true,
+            LiveChannel = channel, LiveTrueDat = liveTrueDat, PackageRoles = packageRoles,
+            TrueDatProof = liveTrueDat ? online?.TrueDatProof : null,
             Folders = folders, TrueDat = trueDat, DiffyCat = diffyCat, HubAddress = (source as PeerSource)?.Hub.Address,
             Kept = KeptAfter(saved?.Pending == true ? InstalledPortion(saved, state.BeforePending) : saved, chosen)
         };
@@ -337,8 +371,8 @@ public sealed partial class DistributionService
         {
             var group = layout.Group(id);
             // Never silently drop a reviewed TrueDat file or part of the online Hub pair.
-            bool liveCore = live?.Release is not null && group == "hub";
-            bool liveTool = intent.LiveTrueDat && group == "truedat";
+            bool liveCore = online?.Release is not null && intent.FromOnline(id) && group == "hub";
+            bool liveTool = intent.FromOnline(id) && group == "truedat";
             bool independent = excluded is not null && !liveCore && !liveTool;
             var offered = inventory.Components.SingleOrDefault(x => x.Id == id);
             var selected = Wanted(id) && offered is not null;
@@ -357,15 +391,17 @@ public sealed partial class DistributionService
                     before[id] = installed?.Sha256;
                     var difference = BuildComparison.Compare(installed, offered,
                         installed is null ? null : File.GetLastWriteTimeUtc(path), source.ModifiedUtc(id));
+                    if (comparison is not null && !liveCore && difference is not (BuildChange.Absent or BuildChange.Newer or BuildChange.Identical))
+                        throw new VerificationException($"Cannot confirm {file} is newer than the installed file. Review the comparison again.");
                     if (liveTool)
                     {
-                        LiveTrueDat.CheckHelper(offered!);
+                        LiveTrueDat.CheckHelper(offered!, intent.TrueDatProof);
                         if (difference is not (BuildChange.Absent or BuildChange.Newer))
                             throw new VerificationException($"Check online again. {file} is no longer missing or older than the download.");
                     }
                     if (liveCore)
                     {
-                        var release = live!.Release!;
+                        var release = online!.Release!;
                         var change = release.Compare(installed);
                         if (change == BuildChange.Older || difference == BuildChange.Older)
                             throw new VerificationException($"The installed {file} is newer than {release.Label}. No files were changed.");
@@ -379,7 +415,7 @@ public sealed partial class DistributionService
                     System.Diagnostics.Trace.TraceInformation("Compared {0}. Installed {1:o}. Source {2:o}. {3}.", file,
                         installed is null ? null : File.GetLastWriteTimeUtc(path), source.ModifiedUtc(id), difference);
                     if (id == "diffycat" && difference != BuildChange.Identical
-                        && source is FolderSource { DiffyCatNotice: { } notice }) warnings.Add(notice);
+                        && packageSource?.DiffyCatNotice is { } notice) warnings.Add(notice);
                     action = difference switch
                     {
                         BuildChange.Absent => "Install",
@@ -442,7 +478,7 @@ public sealed partial class DistributionService
                 else if (selected) blocker = $"Cannot safely replace {file}. {ex.Message}";
             }
             items.Add(new(id, localLabel, offered?.ProductVersion ?? "Unavailable", action, selected,
-                offered is null ? null : (source as FolderSource)?.SignatureOf(id)));
+                offered is not null && intent.FromPackage(id) ? packageSource?.SignatureOf(id) : null));
         }
         // Replan without the held files.
         if (excluded is not null && chosen.Any(c => excluded.ContainsKey(c.Id)))
@@ -623,6 +659,9 @@ public sealed partial class DistributionService
     private static bool SameRecord(ReplicationState saved, ReplicationState reviewed) =>
         saved.HubId == reviewed.HubId && saved.HubAddress == reviewed.HubAddress && saved.Folder == reviewed.Folder
         && saved.LiveChannel == reviewed.LiveChannel && saved.LiveTrueDat == reviewed.LiveTrueDat
+        && saved.TrueDatProof == reviewed.TrueDatProof
+        && (saved.PackageRoles is null ? reviewed.PackageRoles is null
+            : reviewed.PackageRoles is not null && saved.PackageRoles.SequenceEqual(reviewed.PackageRoles))
         && saved.Name == reviewed.Name && saved.Destination == reviewed.Destination && saved.SnapshotId == reviewed.SnapshotId
         && saved.Cast == reviewed.Cast && saved.Go == reviewed.Go && saved.TrueDat == reviewed.TrueDat && saved.DiffyCat == reviewed.DiffyCat
         && saved.Pending && (reviewed.Waiting is null || saved.Waiting is not null && saved.Waiting.All(reviewed.Waiting.Contains))
@@ -639,7 +678,7 @@ public sealed partial class DistributionService
     {
         if (intent.Folder is not null) return new FolderSource(intent.Folder, intent.Folders.Layout)
             { IncludeTrueDat = intent.TrueDat, IncludeDiffyCat = intent.DiffyCat, AllowPartial = true };
-        if (intent.LiveChannel is not null || intent.LiveTrueDat)
+        if (intent.PackageRoles is not null || intent.LiveChannel is not null || intent.LiveTrueDat)
             throw new VerificationException("The saved online files are unavailable. Check online again to review a fresh download.");
         var hubs = await new HubDiscovery().DiscoverAsync(ct).ConfigureAwait(false);
         var matching = hubs.Where(h => h.HubId == intent.HubId).ToList();
@@ -653,10 +692,14 @@ public sealed partial class DistributionService
     {
         var current = await source.ReadInventoryAsync(ct).ConfigureAwait(false);
         if (source is LiveChannelSource live) current.ValidateLive(live.Release is not null, live.IncludesTrueDat);
+        else if (source is ThreeWaySource && intent.PackageRoles is { } roles) current.ValidateComparison(roles);
         else current.ValidateParts(source is FolderSource);
+        // A retry may need just the package side. Never obtain an online file from a folder.
+        var expected = source is FolderSource && intent.PackageRoles is not null
+            ? intent.Components.Where(c => intent.FromPackage(c.Id)) : intent.Components;
         if ((intent.HubId is not null && current.HubId != intent.HubId)
             || (requireSnapshot && current.SnapshotId != intent.SnapshotId)
-            || !intent.Components.All(current.Components.Contains))
+            || !expected.All(current.Components.Contains))
             throw new VerificationException("The source no longer offers the reviewed build. Review it again.");
         return current;
     }
@@ -699,13 +742,15 @@ public sealed partial class DistributionService
             { System.Diagnostics.Trace.TraceWarning("Left {0} out of the completed files. {1}", path, ex.Message); }
         }
         if (finished.Count == 0) return previous;
-        var trueDat = finished.Any(f => SourceComponent.IsTrueDat(f.Id));
+        var packageRoles = staged.PackageRoles?.Where(id => finished.Any(f => f.Id == id)).ToList();
+        var liveTrueDat = finished.Any(f => staged.FromOnline(f.Id) && SourceComponent.IsTrueDat(f.Id));
         return staged with
         {
             Components = finished, Pending = false, Waiting = null,
-            LiveChannel = finished.Any(f => SourceComponent.Ids.Contains(f.Id)) ? staged.LiveChannel : null,
-            LiveTrueDat = staged.LiveTrueDat && trueDat,
-            TrueDat = trueDat,
+            Folder = packageRoles is { Count: 0 } ? null : staged.Folder, PackageRoles = packageRoles,
+            LiveChannel = finished.Any(f => f.Id is "hub" or "shell") ? staged.LiveChannel : null,
+            LiveTrueDat = liveTrueDat, TrueDatProof = liveTrueDat ? staged.TrueDatProof : null,
+            TrueDat = finished.Any(f => SourceComponent.IsTrueDat(f.Id)),
             DiffyCat = finished.Any(f => f.Id == "diffycat"),
             Kept = staged.Kept.Concat(KeptAfter(previous, finished)).DistinctBy(k => k.File.Id).ToList()
         };
@@ -757,7 +802,8 @@ public sealed partial class DistributionService
 
     private static void RecordCore(LocalState state, ReplicationState intent)
     {
-        if (intent.LiveTrueDat && intent.LiveChannel is null) return;
+        if ((intent.LiveTrueDat || intent.PackageRoles is not null)
+            && !intent.Components.Any(f => f.Id is "hub" or "shell")) return;
         var core = intent.Components.Select(f => (File: f, Folder: intent.FolderFor(f.Id)))
             .Concat(intent.Kept.Select(k => (k.File, k.Folder)))
             .Where(f => f.File.Id is "hub" or "shell").ToList();
@@ -797,6 +843,7 @@ public sealed partial class DistributionService
         var origin = intent with
         {
             Folder = kept.SourceFolder, HubId = kept.SourceHubId, LiveChannel = null, Components = [file],
+            PackageRoles = null, TrueDatProof = kept.TrueDatProof,
             LiveTrueDat = kept.SourceFolder is null && kept.SourceHubId is null && SourceComponent.IsTrueDat(file.Id),
             Folders = new ComponentFolders { Layout = kept.Layout },
             TrueDat = SourceComponent.IsTrueDat(file.Id),
@@ -816,7 +863,8 @@ public sealed partial class DistributionService
             if (cached) File.Copy(cache, temp);
             else
             {
-                if (intent.LiveChannel is not null || intent.LiveTrueDat || origin.Folder is null && origin.HubId is null)
+                if (origin.Folder is null && (origin.HubId is null || intent.PackageRoles is not null
+                    || intent.LiveChannel is not null || intent.LiveTrueDat))
                     throw new VerificationException($"No verified copy of {file.FileName} is available. Choose a build containing it.");
                 var source = await FindRecordedSource(origin, ct).ConfigureAwait(false);
                 var inventory = await ConfirmSource(source, origin, false, ct).ConfigureAwait(false);
@@ -878,9 +926,9 @@ public sealed partial class DistributionService
             throw new IOException(changed);
         }
         // A discarded partial pair must be reviewed again, never restaged as a complete download.
-        if (intent.LiveChannel is not null && (!intent.Components.Any(f => f.Id == "hub")
-            || !intent.Components.Any(f => f.Id == "shell")))
-            throw new VerificationException("The online Hub and Shell update was incomplete. Review the channel again.");
+        if ((intent.LiveChannel is not null || intent.PackageRoles is not null && intent.Components.Any(f => f.Id is "hub" or "shell"))
+            && (!intent.Components.Any(f => f.Id == "hub") || !intent.Components.Any(f => f.Id == "shell")))
+            throw new VerificationException("The Hub and Shell update was incomplete. Review the files again.");
         // Keep the full reviewed record for Verify and Repair. Only unfinished files may
         // be placed during a retry. A completed core partner is a read-only prerequisite.
         var work = intent;
@@ -967,6 +1015,8 @@ public sealed partial class DistributionService
                         if (waiting == file) File.Copy(path + ".pending", temp);
                         else
                         {
+                            if (plan is null && work.FromOnline(file.Id))
+                                throw new VerificationException($"The saved online copy of {file.FileName} is unavailable. Check online again.");
                             source ??= await FindRecordedSource(work, ct).ConfigureAwait(false);
                             inventory ??= await ConfirmSource(source, work, plan is not null, ct).ConfigureAwait(false);
                             Log("Information", $"Receiving {file.FileName} {file.ProductVersion}");
@@ -978,7 +1028,8 @@ public sealed partial class DistributionService
                     finally { if (File.Exists(temp)) File.Delete(temp); }
                 }
                 // The installed file keeps the date of the build, not of the installation.
-                if (source?.ModifiedUtc(file.Id) is { } built) File.SetLastWriteTimeUtc(cache, built);
+                if ((source is not FolderSource || work.FromPackage(file.Id)) && source?.ModifiedUtc(file.Id) is { } built)
+                    File.SetLastWriteTimeUtc(cache, built);
                 Log("Debug", $"Verified {file.FileName}.");
             }
 

@@ -37,6 +37,7 @@
     <ProjectReference Include="..\MBXDist.Platform.Windows\MBXDist.Platform.Windows.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Embedded\updates.json" />
     <EmbeddedResource Include="Embedded\releases.json" Condition="'$(MBXDistInternal)' != 'true'" />
     <EmbeddedResource Include="Assets\mbxhub-512.png" />
     <EmbeddedResource Include="Assets\mbxdist-512.png" />

@@ -152,10 +152,14 @@ public sealed partial class InstallerForm
         _review.Text = PendingHeld ? "&Review current files" : IsOnline ? "Use &local files" : "&Refresh";
         _review.Visible = _sources.SelectedItem is not null;
         _hubs.Visible = _details.Visible = _scanAgain.Visible = _sharingOnly.Visible = IsPeer;
-        _sourcePath.Visible = _diffyCat.Visible = local && !IsPeer;
+        _summary.Columns[1].HeaderText = IsPeer ? "Peer" : local || IsOnline ? "Package" : "Source";
+        _summary.Columns[4].Visible = IsOnline;
+        _offlinePackage.Visible = IsOnline;
+        _sourcePath.Visible = _diffyCat.Visible = local && !IsPeer || IsOnline;
         _trueDat.Visible = local && !IsPeer || IsOnline;
         _choices.Visible = local || IsOnline;
-        _cast.Visible = _go.Visible = _browseSource.Visible = _components.Visible = local;
+        _cast.Visible = _go.Visible = local;
+        _browseSource.Visible = _components.Visible = local || IsOnline;
         ShowLibraryPicker();
         _browseSource.Text = IsPeer ? "Use a source &folder…" : "Choose &source…";
         _apply.Visible = _sources.SelectedItem is not null;
@@ -753,9 +757,11 @@ public sealed partial class InstallerForm
     private bool ConfirmReplication(ReplicationPlan plan, bool finishing = false)
     {
         var source = plan.Source is PeerSource peer ? $"{peer.Hub.Name} ({Address(peer.Hub)})"
-            : plan.Intent.Folder ?? plan.Intent.Name;
+            : plan.Intent.PackageRoles is not null ? plan.Intent.Name : plan.Intent.Folder ?? plan.Intent.Name;
+        string Origin(string id) => plan.Intent.PackageRoles is null ? ""
+            : plan.Intent.FromPackage(id) ? " from package" : " from online";
         var lines = plan.Items.Where(item => item.Selected).Select(item => InstallerPresenter.WithSignature(
-            $"{item.Action}   {Path.Combine(plan.Intent.FolderFor(item.Id), SourceComponent.FileNameFor(item.Id))}\n{BuildLabel(item.Installed)} → {BuildLabel(item.Offered)}", item));
+            $"{item.Action}{Origin(item.Id)}   {Path.Combine(plan.Intent.FolderFor(item.Id), SourceComponent.FileNameFor(item.Id))}\n{BuildLabel(item.Installed)} → {BuildLabel(item.Offered)}", item));
         string text = $"Source — copy from {source}\nInstall to the following locations\n\n{string.Join("\n\n", lines)}";
         if (plan.Source is PeerSource) text += "\n\n" + InstallerPresenter.PeerSignatureNote;
         if (plan.Warning is not null) text += "\n\n" + plan.Warning;

@@ -50,6 +50,21 @@ public sealed record SourceInventory(string HubId, string Name, string SnapshotI
         if (hub) (this with { Components = plugins }).Validate();
     }
 
+    // Only the files selected in the comparison are in this snapshot. The
+    // Hub pair stays together, but Cast, Go and each tool can update alone.
+    public void ValidateComparison(IReadOnlyList<string> packageRoles, bool requirePair = true)
+    {
+        ValidateParts(folder: true);
+        if (Components.Count == 0 || packageRoles.Count > Components.Count
+            || packageRoles.Distinct().Count() != packageRoles.Count
+            || packageRoles.Any(id => !Components.Any(c => c.Id == id))
+            || Components.Any(c => !packageRoles.Contains(c.Id)
+                && !SourceComponent.Ids.Contains(c.Id) && !SourceComponent.IsTrueDat(c.Id)))
+            throw new InvalidDataException("Invalid file source in the selected update.");
+        if (requirePair && Components.Any(c => c.Id is "hub" or "shell"))
+            (this with { Components = Components.Where(c => c.Id is "hub" or "shell").ToArray() }).Validate();
+    }
+
     /// <summary>Check each file on its own. Any subset is valid, including Hub without Shell.</summary>
     public void ValidateParts(bool folder) => ValidateAgainst(folder ? SourceComponent.FolderIds : SourceComponent.Ids, parts: true);
 

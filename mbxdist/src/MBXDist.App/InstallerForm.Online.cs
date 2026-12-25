@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Drawing;
+using MBXDist.Core.Net;
+using FilePick = MBXDist.App.ThreeWaySource.Selection;
 using System.Windows.Forms;
 using MBXDist.Core.Diff;
 using MBXDist.Core.Model;
@@ -16,15 +19,17 @@ public sealed partial class InstallerForm
 
     // A live choice exists only after consent, for this window. The saved channel
     // determines which release to offer, never whether to connect.
-    private sealed record OnlineChoice(LiveRelease? Release, LiveTrueDat? Tools, string? HubError, string? ToolsError)
+    private sealed record OnlineChoice(LiveRelease? Release, LiveRelease? OtherChannel, LiveTrueDat? Tools, string? HubError, string? ToolsError)
     {
-        public override string ToString() => Release is null ? "TrueDat (online)" :
-            Tools is null ? $"{Release.Channel} (online)" : $"{Release.Channel} + TrueDat (online)";
+        public override string ToString() => Release is not null ? $"Package + {Release.Channel}"
+            : Tools is not null ? "Package + TrueDat" : "Package (offline)";
     }
 
-    private sealed record OnlineReview(LiveRelease? Release, LiveTrueDat? Tools, IReadOnlyList<SourceComponent> Changes,
-        IReadOnlyDictionary<string, string?> Previous, string Destination, ComponentFolders Folders,
-        bool Cast, bool Go, string StateKey);
+    private sealed record DiskFile(SourceComponent? File, DateTime? Modified, string? Problem = null);
+
+    private sealed record OnlineReview(LiveRelease? Download, LiveTrueDat? Tools, FolderSource? Package,
+        SourceInventory? Bundled, IReadOnlyList<FilePick> Changes, IReadOnlyDictionary<string, DiskFile> Installed,
+        string Destination, ComponentFolders Folders, ReleaseChannel? Channel, bool OtherChannel, string StateKey);
 
     private async Task<bool> LocateMusicBeeAsync()
     {
@@ -87,10 +92,9 @@ public sealed partial class InstallerForm
         {
             Caption = Text,
             Heading = "Check for updates online?",
-            Text = (channel is { } current
-                ? $"Check mbxhub.com for {current} updates"
-                : "Check mbxhub.com for MBXHub updates") +
-                " and halrad.com for TrueDat updates. Nothing will be installed.",
+            Text = $"Check MBXDist for its own update, then compare the package and installed files with " +
+                (channel is { } current ? $"{current} and TrueDat online." : "MBXHub and TrueDat online.") +
+                " Nothing will be installed without your approval.",
             Buttons = { check, local },
             DefaultButton = local,
             AllowCancel = true
@@ -151,6 +155,9 @@ public sealed partial class InstallerForm
         try
         {
             // A publishing outage on either site must not hide the other site's updates.
+            if (await OfferInstallerUpdateAsync(token)) { Close(); return; }
+            if (IsDisposed || token.IsCancellationRequested) return;
+            _status.Text = "Checking MBXHub and TrueDat…";
             var hubCheck = LookupAsync("MBXHub", LiveChannelSource.CheckAsync(token));
             var toolCheck = LookupAsync("TrueDat", LiveTrueDat.CheckAsync(token));
             await Task.WhenAll(hubCheck, toolCheck);
@@ -167,8 +174,10 @@ public sealed partial class InstallerForm
                 }
                 catch (InvalidDataException ex) { hubError = ex.Message; }
             }
-            if (release is not null || tools is not null)
-                choice = new OnlineChoice(release, tools, hubError, toolsError);
+            if (release is not null || tools is not null ||
+                hubError is not null && !wasPeer && (_state.InstalledChannel() ?? _options.Channel) is not null)
+                choice = new OnlineChoice(release, channels?.Values.FirstOrDefault(r => r.Channel != release?.Channel),
+                    tools, hubError, toolsError);
             else if (hubError is not null) failure = hubError + "\n" + toolsError;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
@@ -197,44 +206,33 @@ public sealed partial class InstallerForm
             {
                 _sources.Items.Add(choice);
                 _sources.SelectedItem = choice;
-                _available.Text = choice.Release is { } release ? $"{release.Channel}  {release.Label}" : "TrueDat on halrad.com";
+                _available.Text = choice.Release is { } release ? $"{release.Channel}  {release.Label}"
+                    : choice.Tools is not null ? "TrueDat on halrad.com" : "Online check unavailable";
                 ShowSettings(false);
             }
         }
         finally { _selectingSource = false; }
         await ChangeSourceAsync();
-        if (failure is not null && !IsDisposed && !_presenter.Busy && !IsOnline)
-            _status.Text = failure + "\n" + _status.Text;
+        if (!IsDisposed && !_presenter.Busy && !IsOnline)
+        {
+            if (failure is not null) _status.Text = failure + "\n" + _status.Text;
+            if (_installerUpdateNote is not null) _status.Text += "\n" + _installerUpdateNote;
+        }
     }
 
-    private sealed record ToolComparison(SourceComponent File, SourceComponent? Installed, BuildChange Change, string? Problem);
-
-    private ToolComparison CompareTool(SourceComponent file, LiveTrueDat tools, string folder)
+    private DiskFile InstalledAt(string id, string path)
     {
         try
         {
-            var path = FeedValidation.UnderRoot(folder, file.FileName);
-            var installed = _service.ReadOnlineDestination(file.Id, path);
-            var change = BuildComparison.Compare(installed, file,
-                installed is null ? null : File.GetLastWriteTimeUtc(path), tools.ModifiedUtc(file.Id));
-            if (change is BuildChange.Newer or BuildChange.Absent) LiveTrueDat.CheckHelper(file);
-            return new(file, installed, change, null);
+            var file = _service.ReadOnlineDestination(id, path);
+            return new(file, file is null ? null : File.GetLastWriteTimeUtc(path));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            Trace.TraceWarning("Could not compare {0}. {1}", file.FileName, ex.Message);
-            return new(file, null, BuildChange.Unavailable, ex.Message);
+            Trace.TraceWarning("Could not read {0}. {1}", path, ex.Message);
+            return new(null, null, $"Cannot read {SourceComponent.FileNameFor(id)}");
         }
     }
-
-    private static string OnlineResult(BuildChange change) => change switch
-    {
-        BuildChange.Absent => "Ready to install",
-        BuildChange.Identical => "Up to date",
-        BuildChange.Newer => "Update available",
-        BuildChange.Older => "Installed file is newer",
-        _ => "Cannot determine which file is newer"
-    };
 
     private async Task ReviewOnlineAsync(OnlineChoice choice, int revision, string destination, CancellationToken token)
     {
@@ -245,136 +243,256 @@ public sealed partial class InstallerForm
             _status.Text = "Choose the MusicBee folder or its Plugins folder.";
             return;
         }
-        _status.Text = "Comparing installed files…";
-        await PrepareFoldersAsync(token);
-        if (token.IsCancellationRequested) return;
-        var folders = _folders;
-        var previous = new Dictionary<string, string?>();
-        var changes = new List<SourceComponent>();
-        var notes = new List<string>();
-        LiveRelease? update = null;
-        bool install = false;
         bool Current() => !token.IsCancellationRequested && _presenter.CurrentReview(revision);
+        _status.Text = "Comparing the package, online releases and installed files…";
+        await PrepareFoldersAsync(token);
+        if (!Current()) return;
+        var folders = _folders;
+        var layout = _listing;
+        var notes = new List<string>();
+        if (choice.HubError is not null) notes.Add(choice.HubError);
+        if (choice.ToolsError is not null) notes.Add(choice.ToolsError);
 
-        _locations.Text = $"Source    {choice}\nDestination    {destination}";
-        if (choice.Release is { } release)
+        FolderSource? package = null;
+        SourceInventory? bundled = null;
+        var folder = _presenter.SourceFolder;
+        try
         {
-            SourceComponent? Installed(string id) => _service.ReadOnlineDestination(id,
-                FeedValidation.UnderRoot(folders.For(destination, id), SourceComponent.FileNameFor(id)));
-            try
+            if (folder.Length == 0)
             {
-                var (hub, shell) = await Task.Run(() => (Installed("hub"), Installed("shell")), token);
+                folder = await Task.Run(() => FindBuildFolder(AppContext.BaseDirectory, Environment.CurrentDirectory,
+                    layout, token), token) ?? "";
                 if (!Current()) return;
-                var hubChange = release.Compare(hub);
-                var shellChange = release.Compare(shell);
-                void RowFor(string name, SourceComponent? installed, BuildChange change) =>
-                    _summary.Rows.Add(name, release.Label, installed is null ? "Not installed" : BuildLabel(installed.ProductVersion),
-                        OnlineResult(change));
-                RowFor("MBXHub", hub, hubChange);
-                RowFor("Shell", shell, shellChange);
-                static bool Comparable(BuildChange change) =>
-                    change is BuildChange.Newer or BuildChange.Identical or BuildChange.Absent;
-                if (hubChange == BuildChange.Identical && shellChange == BuildChange.Identical)
-                {
-                    if (_state.InstalledChannel() is null && InstallerPreferences.OwnedDestination(_state) is not null)
-                    {
-                        var draft = InstallerPreferences.Load(_config, _state);
-                        _state = _service.RememberCurrentChannel(_config, _state, release.Channel);
-                        draft?.Save(_config, _state);
-                    }
-                }
-                else if (Comparable(hubChange) && Comparable(shellChange))
-                {
-                    var error = await Task.Run(() => InstallerPresenter.ValidateDestination(destination), token);
-                    if (!Current()) return;
-                    if (error is not null) notes.Add(error);
-                    else
-                    {
-                        update = release;
-                        install = hub is null;
-                        previous.Add("hub", hub?.Sha256);
-                        previous.Add("shell", shell?.Sha256);
-                    }
-                }
-                else notes.Add("Keeping the installed Hub and Shell. The online pair is older or cannot be compared.");
+                if (folder.Length > 0) _presenter.SelectSourceFolder(folder);
             }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            if (folder.Length > 0)
             {
+                package = await Task.Run(() => FolderSource.FromSelection(folder, layout), token);
                 if (!Current()) return;
-                notes.Add($"Could not compare MBXHub. {ex.Message}");
+                _service.VerifyFolderFiles(package);
+                package.IncludeTrueDat = _trueDat.Checked;
+                package.IncludeDiffyCat = _diffyCat.Checked;
+                bundled = await package.ReadInventoryAsync(token);
             }
         }
-        else if (choice.HubError is not null) notes.Add(choice.HubError);
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        {
+            Trace.TraceWarning("Package unavailable. {0}", ex.Message);
+            notes.Add($"Could not read the package. {ex.Message}");
+            package = null;
+        }
+        if (!Current()) return;
+        _sourcePath.Text = folder.Length == 0 ? "No local package found." : $"Package    {folder}";
+        _locations.Text = $"{_sourcePath.Text}\nInstalled in    {destination}";
+        _trueDat.Enabled = !InstalledHere("truedat") && (choice.Tools is not null || package?.HasTrueDat == true || _trueDat.Checked);
+        _diffyCat.Enabled = !InstalledHere("diffycat") && (package?.HasDiffyCat == true || _diffyCat.Checked);
+        _components.Columns[2].HeaderText = "Package";
+        ShowFiles(bundled);
 
-        _trueDat.Enabled = choice.Tools is not null && !InstalledHere("truedat");
-        if (choice.Tools is not { } tools)
+        var targets = new Dictionary<string, string>();
+        foreach (var id in layout.Roles)
         {
-            if (choice.ToolsError is not null) notes.Add(choice.ToolsError);
-        }
-        else if (!_trueDat.Checked)
-        {
-            var program = tools.Components.Single(file => file.Id == "truedat");
-            _summary.Rows.Add("TrueDat", BuildLabel(program.ProductVersion), "Not installed", "Optional in Settings");
-        }
-        else if (NeedsLibrary("truedat"))
-            notes.Add("Choose the TrueDat folder in Settings.");
-        else
-        {
-            var folder = folders.For(destination, "truedat");
-            _locations.Text += $"\nTrueDat    {folder}";
-            var compared = await Task.Run(() => tools.Components.Select(file =>
+            if (SourceComponent.IsTrueDat(id) && !_trueDat.Checked || layout.Group(id) == "diffycat" && !_diffyCat.Checked)
+                continue;
+            if (NeedsLibrary(id))
             {
-                token.ThrowIfCancellationRequested();
-                return CompareTool(file, tools, folder);
-            }).ToArray(), token);
-            if (!Current()) return;
-            foreach (var result in compared)
-            {
-                var file = result.File;
-                bool program = file.Id == "truedat";
-                if (!program && result.Change == BuildChange.Identical) continue;
-                var label = program ? "TrueDat" : InstallManifest.Default.DisplayName(file.Id);
-                _summary.Rows.Add(label, BuildLabel(file.ProductVersion), result.Problem is not null ? "—" :
-                    result.Installed is null ? "Not installed" : BuildLabel(result.Installed.ProductVersion),
-                    result.Problem ?? OnlineResult(result.Change));
-                if (result.Change is BuildChange.Absent or BuildChange.Newer)
-                {
-                    changes.Add(file);
-                    previous.Add(file.Id, result.Installed?.Sha256);
-                    if (program && result.Installed is null && update is null) install = true;
-                }
-                else if (result.Change != BuildChange.Identical)
-                    notes.Add($"Keeping local files for {label}. See the comparison above.");
+                if (layout.Group(id) == id) notes.Add($"Choose the {layout.DisplayName(id)} folder in Settings.");
+                continue;
             }
+            targets[id] = FeedValidation.UnderRoot(folders.For(destination, id), SourceComponent.FileNameFor(id));
         }
+        if (targets.TryGetValue("truedat", out var toolPath))
+            _locations.Text += $"\nTrueDat    {Path.GetDirectoryName(toolPath)}";
+        var disk = await Task.Run(() => targets.ToDictionary(pair => pair.Key, pair =>
+        {
+            token.ThrowIfCancellationRequested();
+            return InstalledAt(pair.Key, pair.Value);
+        }), token);
+        if (!Current()) return;
+
+        SourceComponent? InPackage(string id) => bundled?.Components.SingleOrDefault(f => f.Id == id);
+        var release = choice.Release;
+        var changes = new List<FilePick>();
+        var core = layout.PeerRoles.Where(id => layout.Group(id) == "hub").ToArray();
+        var optional = layout.PeerRoles.Except(core).ToArray();
+        var pair = core.Select(InPackage).OfType<SourceComponent>().ToArray();
+        var paired = pair.Length == core.Length && pair.All(f => f.Version == pair[0].Version && f.ProductVersion == pair[0].ProductVersion);
+        bool matchesChannel = paired && release is not null && pair.All(f => release.Compare(f) == BuildChange.Identical);
+        // A downloaded Preview package must not silently move a Stable installation.
+        bool unconfirmed = release is null && (_state.InstalledChannel() ?? _options.Channel) is not null;
+        bool otherChannel = !matchesChannel && (unconfirmed ||
+            choice.OtherChannel is { } other && pair.Any(f => other.Compare(f) == BuildChange.Identical)
+            || release is { Channel: ReleaseChannel.Stable } && pair.Any(f => release.Compare(f) == BuildChange.Older));
+        var packageOrder = core.Select(id => BuildComparison.Compare(disk[id].File, InPackage(id),
+            disk[id].Modified, package?.ModifiedUtc(id))).ToArray();
+        var onlineOrder = core.Select(id => release?.Compare(disk[id].File) ?? BuildChange.Unavailable).ToArray();
+        static bool Upgrade(BuildChange[] order) => order.All(c => c is BuildChange.Identical or BuildChange.Newer or BuildChange.Absent)
+            && order.Any(c => c != BuildChange.Identical);
+        bool readable = core.All(id => disk[id].Problem is null);
+        bool useBundle = readable && paired && !otherChannel && Upgrade(packageOrder);
+        bool download = readable && Upgrade(onlineOrder);
+        if (download && useBundle)
+        {
+            // Prefer an already packaged signed pair at the same build. An
+            // unknown stamp is not evidence that the package is newer.
+            var order = release!.Compare(pair[0]);
+            useBundle = order == BuildChange.Older
+                || matchesChannel && pair.All(f => package!.SignatureOf(f.Id) == MBXDist.Core.Verify.SignatureState.Halrad);
+            download = !useBundle;
+        }
+        if (release is not null && onlineOrder.All(c => c == BuildChange.Identical) &&
+            _state.InstalledChannel() is null && InstallerPreferences.OwnedDestination(_state) is not null)
+        {
+            var draft = InstallerPreferences.Load(_config, _state);
+            _state = _service.RememberCurrentChannel(_config, _state, release.Channel);
+            draft?.Save(_config, _state);
+        }
+
+        string Describe(SourceComponent? file, DateTime? date, string absent)
+        {
+            if (file is null) return absent;
+            if (SourceComponent.HelperIds.Contains(file.Id) && date is { } time)
+                return time.ToLocalTime().ToString("MMM d, yyyy h:mm tt");
+            return BuildLabel(file.ProductVersion);
+        }
+        void Row(string id, string online, string action)
+        {
+            var local = disk[id];
+            var file = InPackage(id);
+            var name = layout.DisplayName(id);
+            var index = _summary.Rows.Add(name, Describe(file, package?.ModifiedUtc(id), "—"),
+                Describe(local.File, local.Modified, local.Problem ?? "Not installed"), action, online);
+            var row = _summary.Rows[index];
+            row.Tag = id;
+            row.Cells[1].ToolTipText = file is null ? package?.Unavailable.GetValueOrDefault(id) ?? "No package file"
+                : $"{package!.Root}\n{file.FileName}\n{file.ProductVersion}";
+            row.Cells[2].ToolTipText = targets[id];
+            row.Cells[3].Style.ForeColor = action is "Download" or "Copy from package"
+                ? Shade(Color.RoyalBlue, Color.LightSkyBlue) : ResultColor(action);
+        }
+        string CurrentResult(string id, SourceComponent? web)
+        {
+            var installed = disk[id];
+            if (installed.Problem is not null) return installed.Problem;
+            var file = InPackage(id);
+            if (file is null && web is null) return package?.Unavailable.GetValueOrDefault(id) ?? "No release available";
+            if (installed.File is null) return "Not installed";
+            return installed.File == file || installed.File == web ? "Up to date" : "Keep installed file";
+        }
+
+        if (useBundle) changes.AddRange(pair.Select(file => new FilePick(file, true)));
+        for (int i = 0; i < core.Length; i++)
+        {
+            var id = core[i];
+            string action = disk[id].Problem ?? (download ? "Download" : useBundle ? "Copy from package"
+                : onlineOrder[i] == BuildChange.Identical ? "Up to date"
+                : otherChannel ? "Keep current channel" : CurrentResult(id, null));
+            Row(id, release?.Label ?? "Unavailable", action);
+        }
+        if (!readable) notes.Add("The Hub and Shell must be updated together. Check the installed files.");
+        if (pair.Length != 0 && !paired) notes.Add("The package does not have a matching Hub and Shell pair.");
+        if (otherChannel && pair.Length > 0)
+            notes.Add(unconfirmed ? "Could not confirm the Hub channel. Choose Use local files to review the package separately."
+                : "The packaged Hub is outside the selected channel.");
+        if (package?.DiffyCatNotice is { } notice) notes.Add(notice);
+
+        foreach (var id in optional)
+        {
+            // The channel advertises one ZIP. Its optional files become known
+            // only after the user requests that update.
+            var local = disk[id];
+            var pick = local.Problem is not null || otherChannel ? null :
+                ThreeWaySource.Choose(local.File, local.Modified, InPackage(id), package?.ModifiedUtc(id), null, null);
+            if (!download && pick is not null) changes.Add(pick);
+            Row(id, release is null ? "Unavailable" : "With Hub",
+                local.Problem ?? (download ? "Checked with bundle on Update" : pick is not null ? "Copy from package"
+                    : otherChannel ? "Keep current channel" : InPackage(id) is null && release is not null
+                    ? "Checked with Hub update" : CurrentResult(id, null)));
+        }
+        foreach (var id in targets.Keys.Except(layout.PeerRoles))
+        {
+            var local = disk[id];
+            var web = choice.Tools?.Components.SingleOrDefault(f => f.Id == id);
+            var modified = choice.Tools?.ModifiedUtc(id);
+            var pick = local.Problem is not null ? null : ThreeWaySource.Choose(local.File, local.Modified,
+                InPackage(id), package?.ModifiedUtc(id), web, modified);
+            if (pick is { Packaged: false })
+            {
+                try { LiveTrueDat.CheckHelper(pick.File, choice.Tools!.Proof); }
+                catch (InvalidDataException ex)
+                {
+                    notes.Add(ex.Message);
+                    pick = ThreeWaySource.Choose(local.File, local.Modified, InPackage(id), package?.ModifiedUtc(id), null, null);
+                }
+            }
+            if (pick is not null) changes.Add(pick);
+            Row(id, Describe(web, modified, "—"), pick is null ? CurrentResult(id, web)
+                : pick.Packaged ? "Copy from package" : "Download");
+        }
+        if (!_trueDat.Checked && choice.Tools is { } tools)
+        {
+            var app = tools.Components.Single(file => file.Id == "truedat");
+            _summary.Rows.Add(layout.DisplayName(app.Id), package?.HasTrueDat == true ? "Available" : "—",
+                "Not installed", "Optional in Settings", BuildLabel(app.ProductVersion));
+        }
+        if (targets.ContainsKey("truedat"))
+            ShowParts("truedat", _opened.Contains("truedat") ||
+                changes.Any(item => layout.PartOf(item.File.Id) == "truedat") ||
+                layout.Helpers.Any(id => disk.GetValueOrDefault(id)?.Problem is not null));
         _summary.ClearSelection();
         FitWindow();
-        if (previous.Count != 0 && _presenter.AcceptReview(revision, true))
+
+        if ((download || changes.Count > 0) && _presenter.AcceptReview(revision, true))
         {
-            _onlineReview = new OnlineReview(update, choice.Tools, changes, previous, destination, folders,
-                _cast.Checked, _go.Checked, InstallerPreferences.StateKey(_state));
-            _apply.Text = install ? "&Install" : "&Update";
+            _onlineReview = new OnlineReview(download ? release : null, choice.Tools, package, bundled, changes,
+                disk, destination, folders, download || useBundle && matchesChannel ? release?.Channel : null, otherChannel,
+                InstallerPreferences.StateKey(_state));
+            bool fresh = (download || useBundle) && disk["hub"].File is null;
+            _apply.Text = fresh ? "&Install" : "&Update";
             _apply.Enabled = true;
-            var what = update is null ? "TrueDat" : changes.Count == 0 ? "MBXHub" : "MBXHub and TrueDat";
-            notes.Insert(0, $"Click {_apply.Text.TrimStart('&')} to download and verify {what}.");
+            notes.Insert(0, $"Click {_apply.Text.TrimStart('&')} to apply the changes shown.");
         }
-        else if (notes.Count == 0) notes.Add("Selected files are up to date.");
+        else if (notes.Count == 0) notes.Add("No newer files to install.");
+        if (_installerUpdateNote is not null) notes.Add(_installerUpdateNote);
         _status.Text = string.Join("\n", notes);
     }
 
     private async Task<ReplicationPlan> PrepareOnlineAsync(OnlineReview review)
     {
-        _status.Text = review.Release is null ? "Preparing the TrueDat update…"
-            : $"Downloading and verifying {review.Release.Channel} {review.Release.Label}…";
+        _status.Text = review.Download is { } release
+            ? $"Downloading and verifying {release.Channel} {release.Label}…" : "Preparing the selected files…";
         var plan = await Task.Run(async () =>
         {
-            var source = review.Release is null ? null : await _service.DownloadLiveAsync(review.Release, CancellationToken.None);
-            if (review.Changes.Count > 0)
-                source = LiveChannelSource.WithTrueDat(source, review.Tools!, review.Changes);
-            return _service.PlanLive(_config, review.Destination, source!, review.Cast, review.Go, review.Folders);
+            var selected = review.Changes.ToList();
+            LiveChannelSource? online = null;
+            if (review.Download is { } hub)
+            {
+                online = await _service.DownloadLiveAsync(hub, CancellationToken.None);
+                foreach (var id in (review.Folders.Layout ?? InstallManifest.Default).PeerRoles)
+                {
+                    var installed = review.Installed[id];
+                    if (installed.Problem is not null) continue;
+                    var offered = online.Inventory.Components.SingleOrDefault(file => file.Id == id);
+                    if ((review.Folders.Layout ?? InstallManifest.Default).Group(id) == "hub")
+                    {
+                        if (offered is null) throw new InvalidDataException("The Hub bundle is incomplete.");
+                        selected.Add(new FilePick(offered, false));
+                        continue;
+                    }
+                    var packaged = review.OtherChannel ? null : review.Bundled?.Components.SingleOrDefault(file => file.Id == id);
+                    var pick = ThreeWaySource.Choose(installed.File, installed.Modified, packaged,
+                        review.Package?.ModifiedUtc(id), offered, online.ModifiedUtc(id));
+                    if (pick is not null) selected.Add(pick);
+                }
+            }
+            var downloads = review.Changes.Where(item => !item.Packaged).Select(item => item.File).ToList();
+            if (downloads.Count > 0)
+                online = LiveChannelSource.WithTrueDat(online, review.Tools!, downloads);
+            var source = new ThreeWaySource(review.Package, review.Bundled, online, review.Channel, selected);
+            return _service.PlanComparison(_config, review.Destination, source, review.Folders);
         });
-        if (plan.Fingerprint != review.StateKey || review.Previous.Any(pair =>
-            !plan.Intent.Previous.TryGetValue(pair.Key, out var actual) || actual != pair.Value))
+        if (plan.Fingerprint != review.StateKey || plan.Intent.Components.Any(file =>
+            !plan.Intent.Previous.TryGetValue(file.Id, out var actual) || actual != review.Installed[file.Id].File?.Sha256))
             throw new IOException("The installation changed. Check online again before updating.");
         if (plan.Blocker is not null || !plan.HasChanges)
             throw new InvalidOperationException(plan.Blocker ?? "There are no files to update.");

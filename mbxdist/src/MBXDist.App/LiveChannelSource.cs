@@ -46,7 +46,7 @@ internal sealed record LiveRelease(ReleaseChannel Channel, string Version, strin
 // and publisher policy, and only offers files verified from that exact ZIP.
 internal sealed class LiveChannelSource : IReplicationSource
 {
-    private const string Site = "https://mbxhub.com";
+    private static Uri ChannelListUri => UpdateSources.Current.HubChannels;
     private const int MaxZipBytes = 64 * 1024 * 1024;
     private const int MaxExpandedBytes = 128 * 1024 * 1024;
     private static readonly HttpClient Http = new(new SocketsHttpHandler
@@ -69,12 +69,16 @@ internal sealed class LiveChannelSource : IReplicationSource
     public LiveRelease? Release { get; }
     private readonly LiveTrueDat? _tools;
     public bool IncludesTrueDat => _tools is not null;
+    public string? TrueDatProof => _tools?.Proof;
     public SourceInventory Inventory { get; }
     private readonly Dictionary<string, byte[]> _files;
+    private readonly Dictionary<string, DateTime> _modified;
 
-    private LiveChannelSource(LiveRelease release, List<SourceComponent> components, Dictionary<string, byte[]> files)
+    private LiveChannelSource(LiveRelease release, List<SourceComponent> components,
+        Dictionary<string, byte[]> files, Dictionary<string, DateTime> modified)
     {
         Release = release;
+        _modified = modified;
         _files = files;
         Inventory = new SourceInventory("online-" + release.Channel.ToString().ToLowerInvariant(),
             $"{release.Channel} {release.Label}", release.Sha256, components.AsReadOnly());
@@ -86,6 +90,7 @@ internal sealed class LiveChannelSource : IReplicationSource
     {
         Release = hub?.Release;
         _files = hub?._files ?? new();
+        _modified = hub?._modified ?? new();
         _tools = tools;
         if (changes.Count == 0 || changes.Any(file => !tools.Components.Contains(file)))
             throw new InvalidDataException("Review the published TrueDat files again.");
@@ -102,7 +107,8 @@ internal sealed class LiveChannelSource : IReplicationSource
     public static LiveChannelSource WithTrueDat(LiveChannelSource? hub, LiveTrueDat tools,
         IReadOnlyList<SourceComponent> changes) => new(hub, tools, changes);
 
-    public DateTime? ModifiedUtc(string id) => _tools?.ModifiedUtc(id);
+    public DateTime? ModifiedUtc(string id) =>
+        _modified.TryGetValue(id, out var date) ? date : _tools?.ModifiedUtc(id);
 
     private static void Validate(LiveRelease release)
     {
@@ -117,8 +123,9 @@ internal sealed class LiveChannelSource : IReplicationSource
 
         // Require a literal site path. Exclude credentials, alternate ports, escaped
         // path segments, query strings, fragments and redirects.
-        if (!url.IsAbsoluteUri || url.OriginalString != Site + url.AbsolutePath ||
-            !url.AbsolutePath.StartsWith("/downloads/", StringComparison.Ordinal) ||
+        var directory = new Uri(ChannelListUri, ".");
+        if (!url.IsAbsoluteUri || url.OriginalString != directory.GetLeftPart(UriPartial.Authority) + url.AbsolutePath ||
+            !url.AbsolutePath.StartsWith(directory.AbsolutePath, StringComparison.Ordinal) ||
             !url.AbsolutePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
             !url.AbsolutePath.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '.' or '-' or '_'))
             throw new InvalidDataException("The channel does not point to a ZIP under mbxhub.com/downloads.");
@@ -126,7 +133,7 @@ internal sealed class LiveChannelSource : IReplicationSource
 
     public static async Task<IReadOnlyDictionary<ReleaseChannel, LiveRelease>> CheckAsync(CancellationToken ct)
     {
-        var bytes = await FetchAsync(new Uri(Site + "/downloads/channels.json"), 64 * 1024, 15, ct).ConfigureAwait(false);
+        var bytes = await FetchAsync(ChannelListUri, 64 * 1024, 15, ct).ConfigureAwait(false);
         ChannelList? list;
         try { list = JsonSerializer.Deserialize<ChannelList>(bytes, Json); }
         catch (JsonException ex) { throw new InvalidDataException("Invalid MBXHub channel list.", ex); }
@@ -185,6 +192,7 @@ internal sealed class LiveChannelSource : IReplicationSource
         if (zip.Entries.Count > 128) throw new InvalidDataException("Too many entries in the MBXHub ZIP.");
         var roles = SourceComponent.Ids.ToDictionary(SourceComponent.FileNameFor, id => id, StringComparer.OrdinalIgnoreCase);
         var files = new Dictionary<string, byte[]>();
+        var modified = new Dictionary<string, DateTime>();
         var components = new List<SourceComponent>();
         long remaining = MaxExpandedBytes;
         var scratch = Directory.CreateTempSubdirectory("mbxdist-");
@@ -220,11 +228,14 @@ internal sealed class LiveChannelSource : IReplicationSource
                 Trace.TraceInformation("Verified online {0} {1}.", signed.FileName, signed.ProductVersion);
                 components.Add(signed);
                 files.Add(id, data);
+                // Bundled programs without a Hub build stamp use the ZIP file date
+                // as a tiebreaker, just as they do in an extracted package.
+                if (InstallManifest.Default.Group(id) != "hub") modified[id] = entry.LastWriteTime.UtcDateTime;
             }
         }
         finally { scratch.Delete(); }
         ct.ThrowIfCancellationRequested();
-        return new LiveChannelSource(release, components, files);
+        return new LiveChannelSource(release, components, files, modified);
     }
 
     public Task<SourceInventory> ReadInventoryAsync(CancellationToken ct)

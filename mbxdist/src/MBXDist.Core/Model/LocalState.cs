@@ -36,6 +36,12 @@ public sealed record ReplicationState(string? HubId, string? Folder, string Name
     // A TrueDat-only download follows no Hub channel.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool LiveTrueDat { get; init; }
+    public string? TrueDatProof { get; init; }
+    // A comparison records the source of each file. An empty list means all
+    // selected files came from the web. Null keeps the single-source rules.
+    public List<string>? PackageRoles { get; init; }
+    public bool FromPackage(string id) => Folder is not null && (PackageRoles?.Contains(id) ?? true);
+    public bool FromOnline(string id) => PackageRoles is null ? LiveChannel is not null || LiveTrueDat : !FromPackage(id);
     public ComponentFolders Folders { get; init; } = new();
     public bool TrueDat { get; init; }
     public bool DiffyCat { get; init; }
@@ -58,6 +64,7 @@ public sealed record KeptFile(SourceComponent File, string Folder)
     // A later update can use a different source. Repair still follows the original file's rules.
     public string? SourceFolder { get; init; }
     public string? SourceHubId { get; init; }
+    public string? TrueDatProof { get; init; }
     public InstallManifest? Layout { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string Path => FeedValidation.UnderRoot(Folder, File.FileName);

@@ -1,5 +1,6 @@
 # Run after signing truedat.exe. By default only the local ZIPs and manifest are
-# prepared. Use -DeployTo for a mapped folder or -Status to preview without writing.
+# prepared. -DeployTo signs a changed list and publishes to a mapped folder.
+# -Status previews changes without writing anything or using a private key.
 param(
     [Parameter(Position = 0)]
     [string]$Folder = (Join-Path $PSScriptRoot '..\..\..\truedat\dist\truedat'),
@@ -11,6 +12,50 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 Add-Type -AssemblyName System.IO.Compression
+if ($PSVersionTable.PSEdition -eq 'Desktop') { Add-Type -AssemblyName System.Security }
+else { Add-Type -AssemblyName System.Security.Cryptography.Pkcs }
+
+$utf8 = [Text.UTF8Encoding]::new($false)
+$pins = @(Get-MBXDistPinnedThumbprints -AppInfoPath (Join-Path $PSScriptRoot '..\src\MBXDist.App\AppInfo.cs'))
+$sha256Oid = '2.16.840.1.101.3.4.2.1'
+
+function Get-DistributionPin($Certificate) {
+    # Windows PowerShell lacks the SHA-256 overload of GetCertHashString.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($Certificate.RawData)).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+
+function New-DistributionCms([string]$FileList) {
+    $content = [Security.Cryptography.Pkcs.ContentInfo]::new($utf8.GetBytes($FileList))
+    return [Security.Cryptography.Pkcs.SignedCms]::new($content, $true)
+}
+
+function Assert-DistributionSignature([string]$FileList, [string]$Base64) {
+    $cms = New-DistributionCms $FileList
+    $cms.Decode([Convert]::FromBase64String($Base64))
+    if ($cms.SignerInfos.Count -ne 1 -or $cms.SignerInfos[0].DigestAlgorithm.Value -ne $sha256Oid -or
+        !$cms.SignerInfos[0].Certificate -or (Get-DistributionPin ($cms.SignerInfos[0].Certificate)) -notin $pins) {
+        throw 'Untrusted TrueDat list signature.'
+    }
+    $cms.CheckSignature($true)
+}
+
+function New-DistributionSignature([string]$FileList, $Publisher) {
+    foreach ($store in 'CurrentUser', 'LocalMachine') {
+        $cert = Get-Item -LiteralPath "Cert:\$store\My\$($Publisher.Thumbprint)" -ErrorAction SilentlyContinue
+        if (!$cert -or !$cert.HasPrivateKey -or $cert.GetRawCertDataString() -cne $Publisher.GetRawCertDataString()) { continue }
+        $cms = New-DistributionCms $FileList
+        $signer = [Security.Cryptography.Pkcs.CmsSigner]::new($cert)
+        $signer.IncludeOption = [Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+        $signer.DigestAlgorithm = [Security.Cryptography.Oid]::new($sha256Oid)
+        $cms.ComputeSignature($signer, $false)
+        $encoded = [Convert]::ToBase64String($cms.Encode())
+        Assert-DistributionSignature $FileList $encoded
+        return $encoded
+    }
+    throw 'Connect the signing token for truedat.exe and try again.'
+}
 
 function Get-DistributionFile([string]$Path) {
     if (Test-Path -LiteralPath $Path) {
@@ -24,7 +69,7 @@ function Get-DistributionFile([string]$Path) {
 
 function Read-DistributionManifest([string]$Directory) {
     $path = Join-Path $Directory 'manifest.json'
-    $state = @{ Text = ''; Files = @{} }
+    $state = @{ Text = ''; Files = @{}; SignedList = $null }
     $item = Get-DistributionFile $path
     if (!$item) { return $state }
     if ($item.Length -gt 64KB) { throw "Oversized manifest at $path." }
@@ -37,8 +82,17 @@ function Read-DistributionManifest([string]$Directory) {
         }
     }
     catch {
-        Write-Warning "Incomplete manifest at $path. All five packages will be refreshed."
+        Write-Warning "Incomplete manifest at $path. All packages will be refreshed."
         $state.Files = @{}
+        return $state
+    }
+    if ($null -ne $old.PSObject.Properties['signature']) {
+        # Preserve the exact JSON bytes signed by this script, including date formatting.
+        if ($state.Text -cnotmatch '\A\{"schemaVersion":1,"files":(\[.*\]),"signature":"([A-Za-z0-9+/=]+)"\}\z') {
+            throw "Invalid signed manifest at $path."
+        }
+        $state.SignedList = $Matches[1]
+        Assert-DistributionSignature $state.SignedList $Matches[2]
     }
     return $state
 }
@@ -81,25 +135,32 @@ if ($DeployTo) {
     Write-Host "Destination  $target"
 }
 
-$names = @('truedat.exe', 'essentia_streaming_extractor_music.exe', 'ffmpeg.exe', 'ffprobe.exe', 'fpcalc.exe')
+$layoutPath = Join-Path $PSScriptRoot '..\src\MBXDist.Core\Embedded\mbxhub.manifest.json'
+$layout = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($layoutPath))
+$resources = @($layout.resources | Where-Object { $_.group -ceq 'truedat' })
+$program = @($resources | Where-Object { $_.role -ceq 'truedat' })
+if ($program.Count -ne 1 -or !$program[0].authenticode) { throw 'The manifest must require signed TrueDat.' }
+$names = @(foreach ($resource in $resources) {
+    Assert-MBXDistName -Value $resource.filename -Label 'TrueDat filename'
+    if ([IO.Path]::GetExtension($resource.filename) -ine '.exe') { throw 'Expected TrueDat executable names.' }
+    $resource.filename
+})
+if (@($names | Sort-Object -Unique).Count -ne $names.Count) { throw 'Duplicate TrueDat filename.' }
+
 $files = foreach ($name in $names) {
     $item = Get-DistributionFile (Join-Path $root $name)
     if (!$item -or $item.Length -le 0 -or $item.Length -gt 256MB) { throw "Missing or invalid $name." }
     $stream = [IO.File]::OpenRead($item.FullName)
     try {
         $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($item.FullName)
-        if ($name -eq 'truedat.exe') {
+        if ($name -ceq $program[0].filename) {
             $signature = Get-AuthenticodeSignature -LiteralPath $item.FullName
             if ($signature.Status -ne 'Valid' -or $info.ProductName -cne 'truedat' -or
                 $info.OriginalFilename -cne $name -or [string]::IsNullOrWhiteSpace($info.ProductVersion)) {
                 throw 'Expected a signed TrueDat build. Run the TrueDat signing step first.'
             }
-            # Windows PowerShell lacks the SHA-256 overload of GetCertHashString.
-            $pins = @(Get-MBXDistPinnedThumbprints -AppInfoPath (Join-Path $PSScriptRoot '..\src\MBXDist.App\AppInfo.cs'))
-            $sha = [Security.Cryptography.SHA256]::Create()
-            try { $pin = [BitConverter]::ToString($sha.ComputeHash($signature.SignerCertificate.RawData)).Replace('-', '') }
-            finally { $sha.Dispose() }
-            if ($pin -notin $pins) { throw 'MBXDist does not trust the signer of truedat.exe.' }
+            $publisher = $signature.SignerCertificate
+            if ((Get-DistributionPin $publisher) -notin $pins) { throw 'MBXDist does not trust the signer of truedat.exe.' }
         }
         $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         $modified = [IO.File]::GetLastWriteTimeUtc($item.FullName)
@@ -139,20 +200,12 @@ $files = foreach ($name in $names) {
     finally { $stream.Dispose() }
 }
 
-$json = [ordered]@{ schemaVersion = 1; files = $files } | ConvertTo-Json -Depth 4 -Compress
-$utf8 = [Text.UTF8Encoding]::new($false)
-if ($local.Text -cne $json) {
-    Write-Host "Prepare   $stage\manifest.json"
-    if (!$Status) { [IO.File]::WriteAllText((Join-Path $stage 'manifest.json'), $json, $utf8) }
-}
-
-# Trust the recorded ZIP hash and check its length without reading large files back.
-# The old manifest stays in place until every changed ZIP has reached its destination.
-if ($DeployTo -and !$Status -and ![IO.Directory]::Exists($target)) {
-    [void][IO.Directory]::CreateDirectory($target)
-}
-$changed = $false
-foreach ($entry in $files) {
+# A different ZIP already on the server can contain exactly the same program.
+# Decide which bytes will actually be served before signing or uploading anything.
+$localList = ConvertTo-Json -InputObject $files -Depth 4 -Compress
+$localJson = '{"schemaVersion":1,"files":' + $localList + '}'
+if ($local.SignedList -ceq $localList) { $localJson = $local.Text }
+$changes = @(foreach ($entry in $files) {
     $name = $entry.fileName
     $old = $prior.Files[$name]
     $same = $old -and $old.zipSha256 -eq $entry.zipSha256 -and $old.zipSize -eq $entry.zipSize
@@ -168,10 +221,40 @@ foreach ($entry in $files) {
             $entry.zipSha256 = $old.zipSha256.ToLowerInvariant()
         }
     }
-    if ($same) { continue }
-    $changed = $true
+    if (!$same) { $entry }
+})
+
+$json = $localJson
+if ($DeployTo) {
+    $list = ConvertTo-Json -InputObject $files -Depth 4 -Compress
+    if ($prior.SignedList -ceq $list) { $json = $prior.Text }
+    elseif ($local.SignedList -ceq $list) { $json = $local.Text }
+    else {
+        Write-Host 'Sign      TrueDat file list'
+        $json = $null
+        if (!$Status) {
+            $encoded = New-DistributionSignature $list $publisher
+            $json = '{"schemaVersion":1,"files":' + $list + ',"signature":"' + $encoded + '"}'
+            if ($utf8.GetByteCount($json) -gt 64KB) { throw 'The signed TrueDat manifest exceeds 64 KB.' }
+        }
+    }
+    if ($json -and $list -ceq $localList) { $localJson = $json }
+}
+
+if ($local.Text -cne $localJson) {
+    Write-Host "Prepare   $stage\manifest.json"
+    if (!$Status) { [IO.File]::WriteAllText((Join-Path $stage 'manifest.json'), $localJson, $utf8) }
+}
+if ($DeployTo -and !$Status -and ![IO.Directory]::Exists($target)) {
+    [void][IO.Directory]::CreateDirectory($target)
+}
+
+# The previous manifest stays in place until every changed ZIP has arrived.
+foreach ($entry in $changes) {
+    $name = $entry.fileName
     Write-Host "Upload    $name.zip"
     if (!$DeployTo -or $Status) { continue }
+    $path = Join-Path $target "$name.zip"
     $source = [IO.File]::OpenRead((Join-Path $stage "$name.zip"))
     try {
         $output = [IO.File]::Create($path)
@@ -179,9 +262,6 @@ foreach ($entry in $files) {
     }
     finally { $source.Dispose() }
     if ((Get-Item -LiteralPath $path -Force).Length -ne $entry.zipSize) { throw "Incomplete upload of $name.zip." }
-}
-if ($DeployTo) {
-    $json = [ordered]@{ schemaVersion = 1; files = $files } | ConvertTo-Json -Depth 4 -Compress
 }
 if ($prior.Text -cne $json) {
     Write-Host 'Upload    manifest.json (last)'
@@ -191,4 +271,4 @@ if ($prior.Text -cne $json) {
         if ([IO.File]::ReadAllText($remote) -cne $json) { throw 'Incomplete manifest upload.' }
     }
 }
-elseif (!$changed) { Write-Host 'No upload needed.' }
+elseif (!$changes.Count) { Write-Host 'No upload needed.' }

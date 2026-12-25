@@ -4,7 +4,7 @@ namespace MBXDist.App;
 /// (see Embedded/). The feed URL is overridable; certificate pins are compile-time trust configuration.</summary>
 public static class AppInfo
 {
-    public const string Version = "0.1.0";
+    public const string Version = "0.2.0";
 
     /// <summary>Well-known feed base URL (raw static host). Overridable via --feed.</summary>
     public const string DefaultFeedBaseUrl = "https://raw.githubusercontent.com/halrad-com/mbxhub/main/";

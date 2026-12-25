@@ -7,8 +7,9 @@ namespace MBXDist.App;
 public static class SelfSwap
 {
     /// <param name="verify">Checks the staged file while no other process can change it. Returns null, or the reason it is refused.</param>
+    /// <param name="waitForExit">CLI callers forward the child's exit code. A GUI can close once the child starts.</param>
     public static async Task<int> RunAsync(string stagedPath, string ownPath, IEnumerable<string> arguments,
-        Func<string, string?>? verify = null)
+        Func<string, string?>? verify = null, bool waitForExit = true)
     {
         var next = ownPath + ".new." + Guid.NewGuid().ToString("N");
         var old = ownPath + ".old." + Guid.NewGuid().ToString("N");
@@ -55,6 +56,7 @@ public static class SelfSwap
             using (child)
             {
                 Trace.TraceInformation("Started the verified client {0}.", verified);
+                if (!waitForExit) return 0;
                 await child.WaitForExitAsync();
                 return child.ExitCode;
             }

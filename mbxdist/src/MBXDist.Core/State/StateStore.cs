@@ -40,12 +40,20 @@ public sealed class StateStore
             var roles = local.Folder is null && !local.LiveTrueDat ? SourceComponent.Ids : SourceComponent.FolderIds;
             if (local.Folders is null) throw new InvalidDataException("Missing component destinations.");
             local.Folders.Validate();
-            if (local.LiveChannel is not null || local.LiveTrueDat)
+            if (local.TrueDatProof is not null && !local.LiveTrueDat
+                || local.LiveChannel is { } channel && (!Enum.IsDefined(channel)
+                    || state.LiveChannel is { } saved && channel != saved))
+                throw new InvalidDataException("Invalid online installation record.");
+            if (local.PackageRoles is { } rolesFromPackage)
+            {
+                if (local.HubId is not null || local.HubAddress is not null
+                    || (local.Folder is null) != (rolesFromPackage.Count == 0))
+                    throw new InvalidDataException("Invalid package source in the saved comparison.");
+            }
+            else if (local.LiveChannel is not null || local.LiveTrueDat)
             {
                 if (local.Folder is not null || local.HubId is not null || local.HubAddress is not null
-                    || local.LiveTrueDat != local.TrueDat || local.DiffyCat
-                    || local.LiveChannel is { } channel && (!Enum.IsDefined(channel)
-                        || state.LiveChannel is { } saved && channel != saved))
+                    || local.LiveTrueDat != local.TrueDat || local.DiffyCat)
                     throw new InvalidDataException("Invalid online installation record.");
             }
             else if ((local.HubId is null) == (local.Folder is null)
@@ -63,20 +71,30 @@ public sealed class StateStore
                     || !local.Previous.TryGetValue(c.Id, out var old) || old is not null && !Hash(old))
                 || local.Components.Select(c => c.Id).Distinct().Count() != local.Components.Count
                 || local.TrueDat != local.Components.Any(c => SourceComponent.IsTrueDat(c.Id))
-                || local.LiveTrueDat && local.LiveChannel is null && local.Components.Any(c => !SourceComponent.IsTrueDat(c.Id))
+                || local.PackageRoles is null && local.LiveTrueDat && local.LiveChannel is null
+                    && local.Components.Any(c => !SourceComponent.IsTrueDat(c.Id))
                 || local.DiffyCat != local.Components.Any(c => c.Id == "diffycat")
                 || local.Waiting is { } waiting && (!local.Pending || waiting.Count == 0
                     || waiting.Distinct().Count() != waiting.Count || waiting.Any(id => !local.Components.Any(c => c.Id == id)))
                 || local.Kept is null
                 || local.Kept.Any(k => k?.File is not { } f || !SourceComponent.FolderIds.Contains(f.Id) || !Hash(f.Sha256)
                     || f.Size <= 0 || string.IsNullOrWhiteSpace(f.Version) || string.IsNullOrWhiteSpace(f.ProductVersion)
+                    || k.TrueDatProof is not null && (k.SourceFolder is not null || k.SourceHubId is not null || !SourceComponent.IsTrueDat(f.Id))
                     || k.SourceFolder is not null && (!Path.IsPathFullyQualified(k.SourceFolder) || k.SourceHubId is not null)
                     || k.SourceHubId is not null && (!SourceComponent.Ids.Contains(f.Id) || string.IsNullOrWhiteSpace(k.SourceHubId))
                     || !Path.IsPathFullyQualified(k.Folder ?? "") || local.Components.Any(c => c.Id == f.Id))
                 || local.Kept.Select(k => k.File.Id).Distinct().Count() != local.Kept.Count)
                 throw new InvalidDataException("Invalid replication record.");
             // A pending record retains the complete reviewed set, even if one file is waiting.
-            if ((local.LiveChannel is not null || local.LiveTrueDat) && local.Pending)
+            if (local.PackageRoles is { } selected)
+            {
+                new SourceInventory("comparison", local.Name, local.SnapshotId, local.Components)
+                    .ValidateComparison(selected, requirePair: local.Pending);
+                if (local.LiveTrueDat != local.Components.Any(c => SourceComponent.IsTrueDat(c.Id) && local.FromOnline(c.Id))
+                    || local.LiveChannel is not null && !local.Components.Any(c => c.Id is "hub" or "shell"))
+                    throw new InvalidDataException("Invalid online selection in the saved comparison.");
+            }
+            else if ((local.LiveChannel is not null || local.LiveTrueDat) && local.Pending)
                 new SourceInventory("online", local.Name, local.SnapshotId, local.Components)
                     .ValidateLive(local.LiveChannel is not null, local.LiveTrueDat);
         }
