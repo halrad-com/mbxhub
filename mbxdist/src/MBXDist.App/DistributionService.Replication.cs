@@ -374,6 +374,46 @@ public sealed partial class DistributionService
         }
     }
 
+    // Previous records the scope of the original review, even if discard retained only
+    // the files already placed. A deliberately single-file review has no paired obligation.
+    private static bool ReviewedPair(ReplicationState record) =>
+        record.Previous.ContainsKey("hub") && record.Previous.ContainsKey("shell");
+
+    private static string? PairProblem(SourceComponent? hub, SourceComponent? shell)
+    {
+        if (hub is null && shell is null) return null;
+        if (hub is null) return "The MBXHub plugin is missing from the pair.";
+        if (shell is null) return "The MBXHub Shell is missing from the pair.";
+        return hub.Version == shell.Version && hub.ProductVersion == shell.ProductVersion
+            ? null : "MBXHub and its Shell are different builds.";
+    }
+
+    internal string? DiscardPairWarning(ReplicationState saved)
+    {
+        if (!ReviewedPair(saved)) return null;
+        SourceComponent? Installed(string id)
+        {
+            var path = FeedValidation.UnderRoot(saved.FolderFor(id), SourceComponent.FileNameFor(id));
+            return File.Exists(path) ? ReadInstalled(id, path) : null;
+        }
+        try
+        {
+            return PairProblem(Installed("hub"), Installed("shell"));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            System.Diagnostics.Trace.TraceWarning("Could not check the pair before discard. {0}", ex.Message);
+            return "MBXDist could not confirm that MBXHub and its Shell match.";
+        }
+    }
+
+    private static string? RecordedPairProblem(ReplicationState record)
+    {
+        if (!ReviewedPair(record)) return null;
+        var files = record.Components.Concat(record.Kept.Select(k => k.File));
+        return PairProblem(files.FirstOrDefault(f => f.Id == "hub"), files.FirstOrDefault(f => f.Id == "shell"));
+    }
+
     private DistributionResult InspectReplication(string config, LocalState state, ReplicationState intent, bool dryRun)
     {
         var package = new ReplicationPackage(intent);
@@ -390,7 +430,7 @@ public sealed partial class DistributionService
                 if (actual != file) error = actual is null ? "Missing file" : "Installed identity or hash differs";
                 if (File.Exists(path + ".pending"))
                     error = Read(file.Id, path + ".pending", intent) == file ? "Pending replacement" : "Invalid pending replacement";
-                else if (intent.Pending && actual != file)
+                else if (intent.Pending && actual != file && (intent.Waiting is null || intent.Waiting.Contains(file.Id)))
                 {
                     RequireMatch(CachePath(config, file), file, intent);
                     error = "Verified copy staged for retry";
@@ -416,6 +456,9 @@ public sealed partial class DistributionService
             catch (Exception ex) { error = ex.Message; }
             checks.Add(new(kept.File.Id, installed, kept.File.ProductVersion, error is null ? "verified" : "unverified", error));
         }
+        if (!intent.Pending && RecordedPairProblem(intent) is { } problem)
+            checks.Add(new("Hub + Shell", null, "Matching builds", "unverified",
+                problem + " Review current files and update from a build containing both."));
         bool changes = intent.Pending || checks.Any(x => x.Detail is not null);
         string message = string.Join(Environment.NewLine, checks.Select(c => $"{c.Id}: {c.Detail ?? c.Status}"));
         if (intent.Pending) message += Environment.NewLine + "Replication is pending.";
@@ -620,6 +663,11 @@ public sealed partial class DistributionService
         var core = intent.Components.Select(f => (File: f, Folder: intent.FolderFor(f.Id)))
             .Concat(intent.Kept.Select(k => (k.File, k.Folder)))
             .Where(f => f.File.Id is "hub" or "shell").ToList();
+        if (RecordedPairProblem(intent) is not null)
+        {
+            state.Packages.Remove(CoreId);
+            return;
+        }
         if (core.Count == 0) return;
         state.Packages[CoreId] = new PackageState
         {
@@ -687,6 +735,33 @@ public sealed partial class DistributionService
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
+    internal sealed record CompletedUpdate(bool Pending, IReadOnlyList<SourceComponent> Components, string? Warning);
+
+    // Report drift after the pending writes are safely recorded. Never enroll a completed
+    // independent file in the retry or silently adopt its new bytes.
+    private string? CompletedFileWarning(ReplicationState intent, ReplicationState work, SourceComponent? partner)
+    {
+        if (ReferenceEquals(intent, work)) return null;
+        var changed = new List<string>();
+        foreach (var file in intent.Components.Except(work.Components))
+        {
+            if (file == partner) continue;
+            try
+            {
+                var path = FeedValidation.UnderRoot(intent.FolderFor(file.Id), file.FileName);
+                if (!File.Exists(path + ".pending") && File.Exists(path) && ReadInstalled(file.Id, path) == file)
+                    continue;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                System.Diagnostics.Trace.TraceWarning("Could not recheck {0}. {1}", file.FileName, ex.Message);
+            }
+            changed.Add(file.FileName);
+        }
+        return changed.Count == 0 ? null :
+            $"Update finished. Left {string.Join(", ", changed)} untouched because the files changed or could not be read. Review them separately.";
+    }
+
     private async Task<DistributionResult> ReplicateAsync(string config, ReplicationPlan? plan,
         IProgress<InstallProgress>? progress, CancellationToken ct, ReplicationState? reviewed = null, bool repair = false)
     {
@@ -703,14 +778,39 @@ public sealed partial class DistributionService
             LogReplication(config, progress, "Warning", changed);
             throw new IOException(changed);
         }
-        var package = new ReplicationPackage(intent);
-        CheckOwnership(state, intent, package);
+        // Keep the full reviewed record for Verify and Repair. Only unfinished files may
+        // be placed during a retry. A completed core partner is a read-only prerequisite.
+        var work = intent;
+        SourceComponent? partner = null;
+        if (plan is null && intent.Pending && intent.Waiting is { } outstanding)
+        {
+            var files = intent.Components.Where(f => outstanding.Contains(f.Id)).ToList();
+            work = intent with
+            {
+                Components = files,
+                TrueDat = files.Any(f => f.Id == "truedat" || SourceComponent.HelperIds.Contains(f.Id)),
+                DiffyCat = files.Any(f => f.Id == "diffycat")
+            };
+            if (files.Any(f => f.Id is "hub" or "shell"))
+                partner = intent.Components.FirstOrDefault(f => (f.Id is "hub" or "shell") && !outstanding.Contains(f.Id));
+        }
+        var package = new ReplicationPackage(work);
+        CheckOwnership(state, work, package);
         string PathOf(SourceComponent file) => package.Target(file.Id);
+        void CheckPartner()
+        {
+            if (partner is null) return;
+            var path = PathOf(partner);
+            if (File.Exists(path + ".pending"))
+                throw new VerificationException($"Check the pending copy of {partner.FileName} before finishing the pair.");
+            RequireMatch(path, partner, intent);
+        }
         void Log(string level, string text) => LogReplication(config, progress, level, text);
         // Superseding an operation also owns any verified .pending files from the old selection.
         var retired = plan is not null && state.Replication is { Pending: true } old
             ? old.Components.Except(intent.Components).ToArray() : Array.Empty<SourceComponent>();
-        var targets = intent.Components.Concat(retired).Select(PathOf);
+        var targets = work.Components.Concat(retired).Select(PathOf);
+        if (partner is not null) targets = targets.Append(PathOf(partner));
         if (repair)
         {
             foreach (var kept in intent.Kept)
@@ -727,7 +827,8 @@ public sealed partial class DistributionService
             SourceInventory? inventory = null;
             var observed = new Dictionary<string, SourceComponent?>();
             var pending = new Dictionary<string, SourceComponent?>();
-            foreach (var file in intent.Components)
+            CheckPartner();
+            foreach (var file in work.Components)
             {
                 ct.ThrowIfCancellationRequested();
                 var path = PathOf(file);
@@ -736,9 +837,7 @@ public sealed partial class DistributionService
                 if (waiting is not null && (state.Replication?.Pending != true || !state.Replication.Components.Contains(waiting)))
                     throw new VerificationException($"Unexpected pending file for {file.FileName}.");
                 bool unchanged = actual?.Sha256 == intent.Previous[file.Id];
-                bool finished = intent.Waiting is { } remaining && !remaining.Contains(file.Id);
-                if (plan is not null ? !unchanged : actual != file &&
-                    (finished || actual is not null && (!intent.Pending || !unchanged)))
+                if (plan is not null ? !unchanged : actual is not null && actual != file && (!intent.Pending || !unchanged))
                     throw new VerificationException($"{file.FileName} changed since review. Review the destination again.");
                 if (actual == file)
                 {
@@ -765,8 +864,8 @@ public sealed partial class DistributionService
                         if (waiting == file) File.Copy(path + ".pending", temp);
                         else
                         {
-                            source ??= await FindRecordedSource(intent, ct).ConfigureAwait(false);
-                            inventory ??= await ConfirmSource(source, intent, plan is not null, ct).ConfigureAwait(false);
+                            source ??= await FindRecordedSource(work, ct).ConfigureAwait(false);
+                            inventory ??= await ConfirmSource(source, work, plan is not null, ct).ConfigureAwait(false);
                             Log("Information", $"Receiving {file.FileName} {file.ProductVersion}");
                             await source.StageAsync(file.Id, inventory.SnapshotId, temp, ct).ConfigureAwait(false);
                         }
@@ -780,10 +879,9 @@ public sealed partial class DistributionService
                 Log("Debug", $"Verified {file.FileName}.");
             }
 
-            // Reconfirm the complete selection after the last transfer. Offline recovery uses
-            // the recorded identities, including when the Hub has since installed a new version.
+            // A retry needs only the exact files still outstanding from the reviewed build.
             if (source is not null)
-                await ConfirmSource(source, intent, plan is not null, ct).ConfigureAwait(false);
+                await ConfirmSource(source, work, plan is not null, ct).ConfigureAwait(false);
             void CheckDestination(SourceComponent file)
             {
                 var path = PathOf(file);
@@ -791,7 +889,8 @@ public sealed partial class DistributionService
                     || (File.Exists(path + ".pending") ? Read(file.Id, path + ".pending", intent) : null) != pending[file.Id])
                     throw new VerificationException($"Destination changed for {file.FileName}. Review again.");
             }
-            foreach (var file in intent.Components)
+            CheckPartner();
+            foreach (var file in work.Components)
             {
                 CheckDestination(file);
                 if (observed[file.Id] != file) RequireMatch(CachePath(config, file), file, intent);
@@ -824,7 +923,7 @@ public sealed partial class DistributionService
             // Stage and check the complete selection first. Only Hub and Shell need to wait together.
             var waitingIds = new HashSet<string>(StringComparer.Ordinal);
             // The updater consumes the staged input. Keep the verified cache for offline recovery.
-            var byRole = intent.Components.ToDictionary(file => file.Id);
+            var byRole = work.Components.ToDictionary(file => file.Id);
             var temporary = new List<string>();
             string Prepare(ResourceEntry resource, string target)
             {
@@ -846,7 +945,7 @@ public sealed partial class DistributionService
 
             try
             {
-                foreach (var group in intent.Components.GroupBy(f => f.Id == "shell" ? "hub" : f.Id))
+                foreach (var group in work.Components.GroupBy(f => f.Id == "shell" ? "hub" : f.Id))
                 {
                     ct.ThrowIfCancellationRequested();
                     var files = group.ToList();
@@ -856,7 +955,7 @@ public sealed partial class DistributionService
                         foreach (var file in changes) waitingIds.Add(file.Id);
                         continue;
                     }
-                    var batch = new ReplicationPackage(intent with { Components = files });
+                    var batch = new ReplicationPackage(work with { Components = files });
                     var placement = batch.Plan.Apply(new Updater(), Prepare, Verify, ct, stopOnPending: true, log: Log);
                     if (placement.AnyFailed)
                         throw new VerificationException(placement.Resources.First(r => r.Error is not null).Error!);
@@ -873,8 +972,9 @@ public sealed partial class DistributionService
             {
                 foreach (var path in temporary) if (File.Exists(path)) File.Delete(path);
             }
-            foreach (var file in intent.Components)
+            foreach (var file in work.Components)
                 if (!waitingIds.Contains(file.Id)) RequireMatch(PathOf(file), file, intent);
+            CheckPartner();
             if (waitingIds.Count != 0)
             {
                 var staged = intent with { Pending = true, Waiting = waitingIds.ToList() };
@@ -888,9 +988,10 @@ public sealed partial class DistributionService
             state.BeforePending = null;
             state.Replication = intent with { Pending = false, Waiting = null };
             store.Save(state);
-            const string done = "Selected files installed and verified.";
-            Log("Information", done);
-            return new(0, new { pending = false, components = intent.Components }, done, state.Channel);
+            var warning = CompletedFileWarning(intent, work, partner);
+            var done = warning ?? "Selected files installed and verified.";
+            Log(warning is null ? "Information" : "Warning", done);
+            return new(0, new CompletedUpdate(false, intent.Components, warning), done, state.Channel);
         }
         catch (InvalidDataException ex)
         {

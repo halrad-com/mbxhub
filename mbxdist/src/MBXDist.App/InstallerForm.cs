@@ -650,10 +650,16 @@ public sealed partial class InstallerForm : Form
             }
             else
             {
-                if (operation == Operation.Discard && (!saved.Pending ||
-                    MessageBox.Show(this, $"Discard the saved update for {saved.Destination}?\n\nInstalled files, including updates already completed, will stay in place.",
-                        "Discard saved update", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                        MessageBoxDefaultButton.Button2) != DialogResult.Yes)) return;
+                if (operation == Operation.Discard)
+                {
+                    if (!saved.Pending) return;
+                    var problem = _service.DiscardPairWarning(saved);
+                    var warning = problem is null ? "" :
+                        $"\n\n{problem} Choose No to keep Finish update available.";
+                    if (MessageBox.Show(this, $"Discard the saved update for {saved.Destination}?\n\nInstalled files will stay in place.{warning}",
+                        "Discard saved update", MessageBoxButtons.YesNo, problem is null ? MessageBoxIcon.Question : MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                }
                 if (!_presenter.TryBeginOperation()) return;
             }
         }
@@ -666,6 +672,7 @@ public sealed partial class InstallerForm : Form
         bool handedOff = false;
         bool refreshLocal = false;
         string? pendingMessage = null;
+        string? recoveryWarning = null;
         bool verified = false;
         bool resumeFailed = false;
         try
@@ -686,6 +693,7 @@ public sealed partial class InstallerForm : Form
                 if (result.ExitCode == 20) { _replacing = false; pendingMessage = result.Text; }
             }
             handedOff = result.HandedOff;
+            recoveryWarning = (result.Value as DistributionService.CompletedUpdate)?.Warning;
             verified = operation == Operation.Verify && result.ExitCode == 0;
             refreshLocal = result.ExitCode == 0 && (_sources.SelectedItem is string || operation == Operation.Discard);
             _status.Text = result.Text;
@@ -729,6 +737,8 @@ public sealed partial class InstallerForm : Form
                 await ReviewAsync();
                 if (verified && !IsDisposed && !_presenter.Busy)
                     _status.Text = "Recorded files verified. " + _status.Text;
+                else if (recoveryWarning is not null && !IsDisposed && !_presenter.Busy)
+                    _status.Text = recoveryWarning + "\n" + _status.Text;
             }
         }
         catch (Exception ex) { if (!IsDisposed) _status.Text += "\n" + ex.Message; }
