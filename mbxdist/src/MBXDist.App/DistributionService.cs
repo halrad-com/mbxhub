@@ -183,10 +183,10 @@ public sealed partial class DistributionService
             {
                 using var ownLock = new FileStream(Environment.ProcessPath + ".update-lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 SelfSwap.Cleanup(Environment.ProcessPath!);
-                var transport = _client(options.Feed);
+                var transport = _client(options.InstallerFeed);
                 try
                 {
-                    var updater = new SelfUpdater(transport, _signature, _policy);
+                    var updater = new SelfUpdater(transport, _signature, _policy, UpdateSources.Current.InstallerMarker);
                     var result = await updater.CheckAndStageAsync(AppInfo.Version, Path.Combine(working, "self"), ct);
                     Log("Debug", $"self-update: {result.Status}; {result.Error}");
                     if (result.Status == SelfUpdateStatus.VerifyFailed) throw new VerificationException(result.Error!);

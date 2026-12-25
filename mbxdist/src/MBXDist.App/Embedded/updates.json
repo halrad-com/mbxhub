@@ -4,6 +4,6 @@
   "trueDatManifest": "https://halrad.com/truedat/dist/manifest.json",
   "offlinePackage": "https://mbxhub.com/downloads/all-in-one",
   "offlineChannel": "preview",
-  "installerFeed": "https://raw.githubusercontent.com/halrad-com/mbxhub/main/",
+  "installerFeed": "https://mbxhub.com/downloads/",
   "installerMarker": "mbxdist/latest.txt"
 }

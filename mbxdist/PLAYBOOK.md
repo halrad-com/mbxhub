@@ -20,7 +20,37 @@ Install the [build prerequisites](README.md#development-and-verification). From 
 | Run the Release solution tests first | `.\build-mbxdist.cmd -Test` |
 | Test and build from an offline package source | `.\build-mbxdist.cmd -Test -OfflineRestoreSource "C:\Packages"` |
 
-Take **`bin\publish\mbxdist.exe`** to the receiver. The script checks the version before replacing that file. The internal client is unsigned and framework-dependent. It requires the x64 .NET 10 Desktop Runtime and offers Peer and Internal without a public catalog or client self-update. It does not deploy the Hub or change a shared build folder. Prepare signed Hub components separately. For Stable and Preview, follow [public package preparation](#1-prepare-a-package) and [promotion](#2-prepare-the-carrier).
+The build produces an unsigned, single-file Windows x64 client at `bin\publish\mbxdist.exe`. It requires the x64 .NET 10 Desktop Runtime. The window can use local folders, a peer, or **Check online**. The optional [embedded catalog](#1-prepare-a-package) has its own preparation steps.
+
+## Deploy MBXDist to mbxhub.com
+
+Use this when **the installer itself** changes. Set `AppInfo.Version` in `src\MBXDist.App\AppInfo.cs` to the new installer version before building. Keep the signing token available for `sign.cmd`. Run each command from the MBXDist folder and stop if a step fails.
+
+```cmd
+.\build-mbxdist.cmd
+.\sign.cmd
+.\deploy-mbxdist.cmd -Status
+.\deploy-mbxdist.cmd
+```
+
+The optional `-Status` step checks the signed build and previews changes without writing files. The default destination is `Z:\mbxhub.com\downloads\mbxdist`. To change the drive mapping, set `MBXDIST_DEPLOY_TO` to the full destination folder before running either deploy command.
+
+For version `0.2.0`, [deploy-mbxdist.cmd](deploy-mbxdist.cmd) publishes these files in order.
+
+1. [0.2.0/mbxdist.exe](https://mbxhub.com/downloads/mbxdist/0.2.0/mbxdist.exe) contains the signed installer. The script checks its identity, file version and signing certificate, then verifies the uploaded file's SHA-256 before giving it the final name.
+2. [latest.txt](https://mbxhub.com/downloads/mbxdist/latest.txt) contains only `0.2.0`. Both Stable and Preview use this marker. Confirm that both links work without a login after deploying.
+
+**Retry an interrupted deployment** by running `deploy-mbxdist.cmd` again with the same signed file. It skips a matching EXE and can finish the marker update. It refuses to replace different bytes at the same version or move the marker back to an older version. If you rebuild or sign again after publishing, use a higher installer version.
+
+**First rollout.** Put this signed EXE in the all-in-one ZIP. Copies built with the old GitHub address still look there. Users of those copies need the new installer once. After that, **Check online** offers a newer installer when available and can continue with the current version.
+
+| What changed | How to publish |
+| --- | --- |
+| Hub Stable or Preview | Use the existing RestfulBee promotion and site deployment workflow. Publish the versioned Hub ZIPs before [channels.json](https://mbxhub.com/downloads/channels.json). Cast and Go travel in the Hub bundle when included. |
+| TrueDat or a helper | Sign TrueDat, preview with `deploy-truedat.cmd -Status`, then run `deploy-truedat.cmd`. It uploads changed ZIPs to `Z:\halrad.com\truedat\dist` and publishes the signed [file list](https://halrad.com/truedat/dist/manifest.json) last. |
+| All-in-one ZIP | `publish.cmd` copies the signed installer to `S:\2612\mbxdist.exe` for packaging. Upload the ZIP to `/preview/`. If its name changes, run `_promote-build.cmd -AllInOne <filename.zip> -Apply` in RestfulBee and deploy the updated `downloads/.htaccess` for the [offline download](https://mbxhub.com/downloads/all-in-one). |
+
+Hub and TrueDat releases can be published independently of MBXDist.
 
 ## Update an installation
 
