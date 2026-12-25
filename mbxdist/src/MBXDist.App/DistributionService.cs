@@ -419,15 +419,21 @@ public sealed partial class DistributionService
     }).ToList();
     private List<Inspection> VerifySelected(List<string> selected, LocalState state, UpdateService service)
     {
-        var ids = selected.Count > 0 ? selected : state.Packages.Keys.ToList();
+        // A package whose install or update never finished is checked with the installed ones: it fails the verify.
+        var ids = selected.Count > 0 ? selected : state.Packages.Keys.Union(state.InProgress.Keys).ToList();
+        const string unfinished = "package has an interrupted or pending update";
         return ids.Select(id =>
         {
-            if (!_catalog.Packages.Any(p => p.Id == id)) return new Inspection(id, state.Packages[id].Version, "", "unavailable", "package not in this client's catalog");
+            state.Packages.TryGetValue(id, out var installed);
+            bool pending = state.InProgress.ContainsKey(id);
+            if (!_catalog.Packages.Any(p => p.Id == id))
+                return new Inspection(id, installed?.Version, "", pending ? "pending" : "unavailable",
+                    pending ? unfinished + "; the package is not in this client's catalog" : "package not in this client's catalog");
             var manifest = _manifest(id);
-            if (!state.Packages.TryGetValue(id, out var installed)) return new Inspection(id, null, manifest.Version, "missing");
+            if (installed is null) return new Inspection(id, null, manifest.Version, pending ? "pending" : "missing", pending ? unfinished : null);
             if (installed.Version != manifest.Version) return new Inspection(id, installed.Version, manifest.Version, "unavailable", "trusted metadata for installed version unavailable");
             var error = CheckManifest(manifest, service);
-            if (state.InProgress.ContainsKey(id)) error = "package has an interrupted or pending update";
+            if (pending) error = unfinished;
             return new Inspection(id, installed.Version, manifest.Version, error is null ? "verified" : "corrupt", error);
         }).ToList();
     }

@@ -83,6 +83,37 @@ public class LifecycleTests : IDisposable
         Assert.False(File.Exists(At("dep.dll.pending")));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verify_fails_while_an_install_that_never_finished_is_still_pending(bool named)
+    {
+        var store = Store(); var app = M("app", "app.dll");
+        File.WriteAllText(At("app.dll"), "old"); var feed = new Feed();
+        var runner = Runner(new() { ["app"] = app }, feed);
+        using (var held = File.Open(At("app.dll"), FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+            Assert.NotEqual(0, await runner.RunAsync(Options("update", "app"), Array.Empty<string>()));
+        var state = store.Load();
+        Assert.Empty(state.Packages);
+        Assert.Equal("1.0", state.InProgress["app"]);
+
+        // Nothing is installed yet, so a verify that looked only at installed packages would have nothing to fail on.
+        Assert.Equal(30, await runner.RunAsync(named ? Options("verify", "app") : Options("verify"), Array.Empty<string>()));
+
+        feed.Offline = true;
+        Assert.Equal(0, await runner.RunAsync(Options("update", "app"), Array.Empty<string>()));
+        Assert.Equal(0, await runner.RunAsync(Options("verify"), Array.Empty<string>()));
+    }
+
+    [Fact]
+    public async Task Verify_names_a_pending_package_that_this_client_has_no_metadata_for()
+    {
+        var store = Store(); var app = M("app", "app.dll");
+        var state = store.Load(); state.InProgress["gone"] = "1.0"; store.Save(state);
+        var runner = Runner(new() { ["app"] = app }, new Feed());
+        Assert.Equal(30, await runner.RunAsync(Options("verify"), Array.Empty<string>()));
+    }
+
     [Fact]
     public async Task Handoff_returns_child_exit_status()
     {

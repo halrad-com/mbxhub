@@ -123,7 +123,7 @@ To return to a published channel, finish pending work, open a client with the em
 | `init <root> <absolute-path>` | Map an install root; `init` alone shows mappings. |
 | `check` | Inspect installed packages against the recommendations and report pending or damaged installations. Catalog members not installed are informational. |
 | `update [id...]` | Install explicitly selected packages and their dependencies. Without IDs, update only installed packages or interrupted installations. |
-| `verify [id...]` | Check installed files using trusted embedded hashes, sizes and signature policy. Without IDs, inspect recorded packages. |
+| `verify [id...]` | Check installed files using trusted embedded hashes, sizes and signature policy. Without IDs, inspect recorded packages and any package whose install or update did not finish. An unfinished package fails the check. |
 | `repair [id...]` | Restore damaged files when this client carries trusted metadata for the installed version. Otherwise report the unavailable metadata. |
 | `status` | Show recorded packages, interrupted operations and target mappings. |
 | `version` / `help` | Show client version or usage. |
