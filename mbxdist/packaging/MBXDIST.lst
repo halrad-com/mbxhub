@@ -1,0 +1,8 @@
+mbxdist.exe
+publish
+truedat
+diffycat
+
+// MBXDist self-extracting package. Each folder includes all of its contents.
+// Keep this list and MBXDIST.sfx.txt beside mbxdist.exe in the build folder.
+// Run package.cmd in the staging folder to set the archive name and title automatically.

@@ -1,0 +1,9 @@
+;The comment below contains SFX script commands
+
+Path=.\
+Setup=.\MBXDIST.exe
+Title=MBXDIST_YYMM_VERSION
+Text
+{
+MBXDIST_YYMM_VERSION
+}

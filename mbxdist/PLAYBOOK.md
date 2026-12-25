@@ -20,14 +20,26 @@ Hub, TrueDat and MBXDist build independently. You can build MBXDist first or las
 | --- | --- | --- |
 | 1 | RestfulBee (Hub, Shell, Cast and Go) | Run `_build-all.cmd`, then `_casign.cmd`, then `_create-bundle.cmd`. |
 | 2 | TrueDat | Run `build-truedat.cmd`, then sign `dist\truedat\truedat.exe`. |
-| 3 | MBXDist | Run `build-mbxdist.cmd`, then `sign.cmd`, then `publish.cmd` to copy the signed installer into the current month's staging folder. |
-| 4 | All-in-one package | Stage the final Hub and TrueDat files with the installer. Run `package.cmd` to create the self-extracting EXE in the same folder. |
+| 3 | MBXDist | Run `build-mbxdist.cmd`, then `sign.cmd`, then `publish.cmd` to stage the signed installer and packaging files. |
+| 4 | All-in-one package | Stage the final `publish`, `truedat` and `diffycat` folders beside the installer. Run `package.cmd` in that staging folder. |
 
-**Stage the installer.** `publish.cmd` copies only `bin\publish\mbxdist.exe` from the MBXDist repo to `S:\YYMM`, creating the month folder if needed. December 2026 uses `S:\2612` and January 2027 uses `S:\2701`. To use a different drive or share, set `MBXDIST_STAGE_ROOT` to its parent folder. The script appends the month automatically.
+**Stage the installer.** [publish.cmd](publish.cmd) creates the current month's folder under `S:\` and copies these four files into it. Set `MBXDIST_STAGE_ROOT` to a different drive or share to change the parent folder.
 
-**Package last** so the archive includes the final signed files. Keep `package.cmd`, `MBXDIST.lst`, `MBXDIST.sfx.txt` and `mbxdist.exe` together with the folders listed in `MBXDIST.lst`. You can move the whole staging folder. The script reads its inputs and creates the archive relative to its own location.
+- `bin\publish\mbxdist.exe`
+- [packaging/package.cmd](packaging/package.cmd)
+- [packaging/MBXDIST.lst](packaging/MBXDIST.lst)
+- [packaging/MBXDIST.sfx.txt](packaging/MBXDIST.sfx.txt)
 
-The EXE name, title and opening text use `MBXDIST_YYMM_<Hub version>`. The local packaging date supplies the year and month. The version comes from `publish\mb_MBXHub.dll` in the staging folder. For example, packaging `0.5.5.5-EV5+src-82dba1aa.build-6B2D9AA0` in December 2026 produces `MBXDIST_2612_0.5.5.5-EV5.exe`. The script drops the metadata after `+` and leaves the template unchanged. If the file already exists, move or rename it before packaging again.
+Edit the packaging files in the repo. Each run of `publish.cmd` refreshes the four staged copies. When the month changes, run `publish.cmd` again even if you are reusing the same signed installer.
+
+**Package last** so the archive includes the final signed files. The staged `package.cmd` reads its inputs and writes the self-extracting EXE in its own folder. Its filename, title and opening text use `MBXDIST_YYMM_<Hub version>`. The local packaging date supplies `YYMM`. The script reads the product version from `publish\mb_MBXHub.dll` and drops the build metadata starting at `+`.
+
+| Packaging date | Staged Hub release | Example output |
+| --- | --- | --- |
+| December 2026 | `0.5.5.5-EV5` | `S:\2612\MBXDIST_2612_0.5.5.5-EV5.exe` |
+| January 2027 | `0.5.5.5-EV6` | `S:\2701\MBXDIST_2701_0.5.5.5-EV6.exe` |
+
+The Hub release can change at any time. Repackaging an older EV5 build in January 2027 produces `MBXDIST_2701_0.5.5.5-EV5.exe`. The month tells you when you packaged it, and the version identifies the Hub release inside. If the output already exists, move or rename it before packaging again.
 
 To publish installer updates online, follow [Deploy MBXDist to mbxhub.com](#deploy-mbxdist-to-mbxhubcom).
 
