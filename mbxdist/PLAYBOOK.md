@@ -10,6 +10,21 @@ C934BA3E5CF720F591E93591A04FE727A303D64EF2F60E1D21A24114744C266E
 
 Do not substitute the SHA-1 thumbprint printed by some certificate tools. The configured certificate is the HALRAD LLC hardware-token code-signing certificate. This file records configuration, not a fresh certificate-validity check.
 
+## Installer version and build order
+
+**Change the version only when releasing a new MBXDist installer.** Before building, edit `AppInfo.Version` in [src/MBXDist.App/AppInfo.cs, line 7](src/MBXDist.App/AppInfo.cs#L7). For example, change `public const string Version = "0.2.0";` to `public const string Version = "0.2.1";`. The build stamps that version into the EXE. The deploy script uses it for the download folder and `latest.txt`.
+
+Hub, TrueDat and MBXDist build independently. You can build MBXDist first or last, and you can reuse the signed installer when only Hub or TrueDat changes. For a full all-in-one release, use this order.
+
+| Step | Project or folder | What to run |
+| --- | --- | --- |
+| 1 | RestfulBee (Hub, Shell, Cast and Go) | Run `_build-all.cmd`, then `_casign.cmd`, then `_create-bundle.cmd`. |
+| 2 | TrueDat | Run `build-truedat.cmd`, then sign `dist\truedat\truedat.exe`. |
+| 3 | MBXDist | Run `build-mbxdist.cmd`, then `sign.cmd`, then `publish.cmd` to copy the signed installer to `S:\2612`. |
+| 4 | All-in-one package | Stage the signed Hub files and TrueDat files with the installer in `S:\2612`. Confirm the package version in `package.cmd`, then run it from that folder. |
+
+**Package last** so the archive includes the final signed files. To publish installer updates online, follow [Deploy MBXDist to mbxhub.com](#deploy-mbxdist-to-mbxhubcom).
+
 ## Build the internal client
 
 Install the [build prerequisites](README.md#development-and-verification). From the directory containing `MBXDist.sln`, use Command Prompt or PowerShell. The command file calls `build.ps1` with Windows PowerShell 5.1 and returns its exit code.
@@ -24,7 +39,7 @@ The build produces an unsigned, single-file Windows x64 client at `bin\publish\m
 
 ## Deploy MBXDist to mbxhub.com
 
-Use this when **the installer itself** changes. Set `AppInfo.Version` in `src\MBXDist.App\AppInfo.cs` to the new installer version before building. Keep the signing token available for `sign.cmd`. Run each command from the MBXDist folder and stop if a step fails.
+For a new installer release, [set the installer version](#installer-version-and-build-order) before building. Keep the signing token available for `sign.cmd`. Run each command from the MBXDist folder and stop if a step fails.
 
 ```cmd
 .\build-mbxdist.cmd
