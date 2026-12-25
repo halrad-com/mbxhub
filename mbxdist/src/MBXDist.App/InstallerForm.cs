@@ -35,14 +35,7 @@ public sealed partial class InstallerForm : Form
     private readonly Button _apply = new() { Text = "&Update", AutoSize = true, MinimumSize = new Size(120, 36), Enabled = false };
     private readonly Button _settings = new() { Text = "&Settings", AutoSize = true };
     private readonly Label _locations = Note("Source and destination");
-    private readonly DataGridView _summary = new()
-    {
-        AccessibleName = "Available and installed versions", Dock = DockStyle.Fill, ReadOnly = true,
-        RowHeadersVisible = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
-        AllowUserToResizeRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false,
-        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells,
-        BackgroundColor = SystemColors.Window, BorderStyle = BorderStyle.None, CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal
-    };
+    private readonly DataGridView _summary = FileGrid("Available and installed versions");
     private readonly Button _review = new() { Text = "&Refresh", AutoSize = true };
     private readonly Button _resume = new() { Text = "&Finish update", AutoSize = true };
     private readonly Button _discard = new() { Text = "&Discard saved update…", Visible = false, AutoSize = true };
@@ -59,6 +52,36 @@ public sealed partial class InstallerForm : Form
     private bool _loaded;
 
     private static Color Shade(Color light, Color dark) => Application.IsDarkModeEnabled ? dark : light;
+
+    private static DataGridView FileGrid(string name)
+    {
+        var grid = new DataGridView
+        {
+            AccessibleName = name, Dock = DockStyle.Fill, ReadOnly = true,
+            RowHeadersVisible = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells,
+            BackgroundColor = SystemColors.Window, BorderStyle = BorderStyle.None, CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize
+        };
+        grid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+        grid.DefaultCellStyle.Padding = new Padding(4, 7, 4, 7);
+        ApplyGridTheme(grid);
+        return grid;
+    }
+
+    private static void ApplyGridTheme(DataGridView grid)
+    {
+        if (!Application.IsDarkModeEnabled) return;
+        grid.EnableHeadersVisualStyles = false;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = SystemColors.Control;
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = SystemColors.ControlText;
+        grid.DefaultCellStyle.BackColor = SystemColors.Window;
+        grid.DefaultCellStyle.ForeColor = SystemColors.WindowText;
+        grid.GridColor = SystemColors.ControlDark;
+        foreach (var links in grid.Columns.OfType<DataGridViewLinkColumn>()) links.LinkColor = Color.LightSkyBlue;
+    }
+
     private static Label Note(string name) => new() { AutoSize = true, UseMnemonic = false, AccessibleName = name };
     private static FlowLayoutPanel Line(params Control[] controls)
     {
@@ -124,9 +147,6 @@ public sealed partial class InstallerForm : Form
         header.Dock = DockStyle.Top;
         _locations.Dock = DockStyle.Top;
         _locations.Padding = new Padding(4, 10, 4, 10);
-        _summary.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
-        _summary.DefaultCellStyle.Padding = new Padding(4, 7, 4, 7);
-        _summary.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
         foreach (var (name, width) in new[] { ("Component", 17), ("Package", 20), ("Installed", 20), ("Result", 23), ("Online", 20) })
             _summary.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = name, FillWeight = width,
                 SortMode = DataGridViewColumnSortMode.NotSortable });
@@ -163,17 +183,7 @@ public sealed partial class InstallerForm : Form
         _copies.LinkColor = Shade(Color.DarkRed, Color.LightCoral);
         _copies.Dock = DockStyle.Top;
         AddPeerControls();
-        if (Application.IsDarkModeEnabled)
-            foreach (var grid in new[] { _summary, _components })
-            {
-                grid.EnableHeadersVisualStyles = false;
-                grid.ColumnHeadersDefaultCellStyle.BackColor = SystemColors.Control;
-                grid.ColumnHeadersDefaultCellStyle.ForeColor = SystemColors.ControlText;
-                grid.DefaultCellStyle.BackColor = SystemColors.Window;
-                grid.DefaultCellStyle.ForeColor = SystemColors.WindowText;
-                grid.GridColor = SystemColors.ControlDark;
-                foreach (var links in grid.Columns.OfType<DataGridViewLinkColumn>()) links.LinkColor = Color.LightSkyBlue;
-            }
+        ApplyGridTheme(_components);
         // Keep the action and its explanation visible when the file grid needs scrolling.
         var footer = new TableLayoutPanel
         {
@@ -510,11 +520,12 @@ public sealed partial class InstallerForm : Form
             text.AppendLine();
         }
         if (_disk.Incomplete) text.AppendLine("The scan skipped inaccessible folders or reached its folder limit.");
-        using var window = new Form { Text = "Files found on disk", StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(780, 420), MinimizeBox = false, ShowInTaskbar = false, Font = Font };
-        window.Controls.Add(new TextBox { Text = text.ToString(), Dock = DockStyle.Fill, ReadOnly = true,
-            Multiline = true, WordWrap = false, ScrollBars = ScrollBars.Both });
-        window.ShowDialog(this);
+        InstallerDialog.Inform(this, "Files found on disk", "", new TextBox
+        {
+            AccessibleName = "Files and install locations", Multiline = true, ReadOnly = true,
+            WordWrap = false, ScrollBars = ScrollBars.Both, BackColor = SystemColors.Window,
+            ForeColor = SystemColors.WindowText, BorderStyle = BorderStyle.None, Text = text.ToString()
+        });
     }
 
     private async Task ReadStateAsync()
@@ -671,8 +682,8 @@ public sealed partial class InstallerForm : Form
             if (local is not null && !InstallerPresenter.CanApplyFromSummary(local, _state)
                 && !ConfirmReplication(local)) return;
             if (published is not null && _state.Replication is { } previous &&
-                MessageBox.Show(this, InstallerPresenter.PublishedSwitchNotice(previous, published), "Switch to a published channel",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                !InstallerDialog.Confirm(this, "Switch to a published channel?",
+                    InstallerPresenter.PublishedSwitchNotice(previous, published), "Switch channel")) return;
             if (!_presenter.TryBeginApply()) return;
         }
         else if (operation == Operation.ChangeChannel)
@@ -705,10 +716,10 @@ public sealed partial class InstallerForm : Form
                     if (!saved.Pending) return;
                     var problem = _service.DiscardPairWarning(saved);
                     var warning = problem is null ? "" :
-                        $"\n\n{problem} Choose No to keep Finish update available.";
-                    if (MessageBox.Show(this, $"Discard the saved update for {saved.Destination}?\n\nInstalled files will stay in place.{warning}",
-                        "Discard saved update", MessageBoxButtons.YesNo, problem is null ? MessageBoxIcon.Question : MessageBoxIcon.Warning,
-                        MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                        $"\n\n{problem} Choose Keep update to leave Finish update available.";
+                    if (!InstallerDialog.Confirm(this, "Discard the saved update?",
+                        $"Destination    {saved.Destination}\n\nInstalled files will stay in place.{warning}",
+                        "Discard update", "Keep update")) return;
                 }
                 if (!_presenter.TryBeginOperation()) return;
             }

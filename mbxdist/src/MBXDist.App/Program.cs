@@ -43,7 +43,7 @@ internal static class Program
         catch (Exception ex)
         {
             int code = ex is VerificationException ? 30 : 1;
-            if (args.Length == 0) MessageBox.Show(ex.Message, "MBXHub installer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (args.Length == 0) InstallerDialog.Inform(null, "MBXDist couldn’t start", ex.Message);
             else if (json) Console.WriteLine(JsonSerializer.Serialize(new { exitCode = code, error = ex.Message }, FeedJson.Options));
             else Console.Error.WriteLine($"error: {ex.Message}");
             return code;

@@ -66,22 +66,14 @@ public sealed partial class InstallerForm
             throw new InvalidOperationException($"Cannot confirm {target} matches or exceeds the installed Hub and Shell. Keeping {current}.");
 
         bool same = changes.All(change => change == BuildChange.Identical);
-        var confirm = new TaskDialogButton(same ? $"Switch to {target}" : $"Update to {target}");
-        var keep = new TaskDialogButton($"Stay on {current}");
-        var answer = TaskDialog.ShowDialog(this, new TaskDialogPage
-        {
-            Caption = Text,
-            Heading = $"Switch from {current} to {target}?",
-            Text = $"Installed    {installed}\n{target}    {release.Label}\n{destination}\n\n" +
-                (same ? "This build is already installed. No files will be downloaded."
-                      : "MBXDist will update Hub and Shell and check Cast and Go in the bundle.") +
-                $"\nFuture online updates will follow {target}." +
-                (target == ReleaseChannel.Preview ? " You can return when Stable catches up to your installed build." : ""),
-            Buttons = { confirm, keep },
-            DefaultButton = keep,
-            AllowCancel = true
-        });
-        if (answer != confirm) throw new OperationCanceledException($"Kept {current}. No files were changed.");
+        var message = $"Installed    {installed}\n{target}    {release.Label}\n{destination}\n\n" +
+            (same ? "This build is already installed. No files will be downloaded."
+                  : "MBXDist will update Hub and Shell and check Cast and Go in the bundle.") +
+            $"\nFuture online updates will follow {target}." +
+            (target == ReleaseChannel.Preview ? " You can return when Stable catches up to your installed build." : "");
+        if (!InstallerDialog.Confirm(this, $"Switch from {current} to {target}?", message,
+            same ? $"Switch to {target}" : $"Update to {target}", $"Stay on {current}"))
+            throw new OperationCanceledException($"Kept {current}. No files were changed.");
 
         var choice = new OnlineChoice(release, releases.GetValueOrDefault(current),
             (_sources.SelectedItem as OnlineChoice)?.Tools, null, null);
@@ -130,19 +122,11 @@ public sealed partial class InstallerForm
                 return false;
             }
 
-            var retry = new TaskDialogButton("Check again");
-            var browse = new TaskDialogButton("Choose folder");
-            var download = new TaskDialogButton("Download MusicBee");
-            var answer = TaskDialog.ShowDialog(this, new TaskDialogPage
-            {
-                Caption = Text,
-                Heading = "MBXDist couldn't find MusicBee",
-                Text = "Start the copy of MusicBee you want to use, then choose Check again. " +
-                    "You can also choose its folder or open the MusicBee download page in your browser.",
-                Buttons = { retry, browse, download },
-                DefaultButton = retry,
-                AllowCancel = true
-            });
+            const string retry = "Check again", browse = "Choose folder", download = "Download MusicBee";
+            var answer = InstallerDialog.Choose(this, "MBXDist couldn't find MusicBee",
+                "Start the copy of MusicBee you want to use, then choose Check again. " +
+                "You can also choose its folder or open the MusicBee download page in your browser.",
+                retry, retry, browse, download);
             if (answer == download)
             {
                 try
@@ -153,7 +137,7 @@ public sealed partial class InstallerForm
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
                 {
                     Trace.TraceWarning("Could not open the MusicBee download page. {0}", ex.Message);
-                    MessageBox.Show(this, "Open https://getmusicbee.com/downloads/ in your browser.", Text);
+                    InstallerDialog.Inform(this, "Download MusicBee", "Open https://getmusicbee.com/downloads/ in your browser.");
                 }
                 continue;
             }
@@ -170,20 +154,11 @@ public sealed partial class InstallerForm
 
     private bool OfferOnlineCheck()
     {
-        var check = new TaskDialogButton("Check online");
-        var local = new TaskDialogButton("Use local files");
         var channel = _state.InstalledChannel() ?? _options.Channel;
-        return TaskDialog.ShowDialog(this, new TaskDialogPage
-        {
-            Caption = Text,
-            Heading = "Check for updates online?",
-            Text = $"Check MBXDist for its own update, then compare the package and installed files with " +
-                (channel is { } current ? $"{current} and TrueDat online." : "MBXHub and TrueDat online.") +
-                " Nothing will be installed without your approval.",
-            Buttons = { check, local },
-            DefaultButton = local,
-            AllowCancel = true
-        }) == check;
+        return InstallerDialog.Confirm(this, "Check for updates online?",
+            "Check MBXDist for its own update, then compare the package and installed files with " +
+            (channel is { } current ? $"{current} and TrueDat online." : "MBXHub and TrueDat online.") +
+            " Nothing will be installed without your approval.", "Check online", "Use local files");
     }
 
     private LiveRelease? ChooseOnlineRelease(IReadOnlyDictionary<ReleaseChannel, LiveRelease> releases)
@@ -192,26 +167,16 @@ public sealed partial class InstallerForm
             return releases.TryGetValue(channel, out var current) ? current
                 : throw new InvalidDataException($"No {channel} build is currently published.");
 
-        var page = new TaskDialogPage
-        {
-            Caption = Text,
-            Heading = "Which updates do you want for this installation?",
-            Text = "Stable is recommended for most users. Preview gets new features earlier. " +
-                "Future online updates will stay on the channel you install.",
-            AllowCancel = true
-        };
-        var choices = new Dictionary<TaskDialogButton, LiveRelease>();
+        var choices = new Dictionary<string, LiveRelease>();
         foreach (var id in Enum.GetValues<ReleaseChannel>())
-        {
-            if (!releases.TryGetValue(id, out var release)) continue;
-            var choice = new TaskDialogCommandLinkButton(id.ToString(), release.Label);
-            choices.Add(choice, release);
-            page.Buttons.Add(choice);
-        }
+            if (releases.TryGetValue(id, out var release)) choices.Add(id.ToString(), release);
         if (choices.Count == 0) throw new InvalidDataException("No builds are currently published.");
-        page.Buttons.Add(new TaskDialogCommandLinkButton("Use local files", "Return to the offline comparison."));
-        var selected = TaskDialog.ShowDialog(this, page);
-        return choices.GetValueOrDefault(selected);
+        var versions = string.Join("\n", choices.Select(c => $"{c.Key}    {c.Value.Label}"));
+        var selected = InstallerDialog.Choose(this, "Which updates do you want for this installation?",
+            "Stable is recommended for most users. Preview gets new features earlier. " +
+            $"Future online updates will stay on the channel you install.\n\n{versions}",
+            choices.Keys.First(), [.. choices.Keys, "Use local files"]);
+        return selected is null ? null : choices.GetValueOrDefault(selected);
     }
 
     private static async Task<(T? Value, string? Error)> LookupAsync<T>(string name, Task<T> request) where T : class

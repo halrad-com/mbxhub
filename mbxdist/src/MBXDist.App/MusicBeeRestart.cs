@@ -22,21 +22,12 @@ internal static class MusicBeeRestart
         if (player is null && shell is null) return pending;
 
         var restart = player is not null;
-        var now = new TaskDialogButton(restart ? "Restart now" : "Close Shell and update");
-        var later = new TaskDialogButton("Later");
-        var prompt = new TaskDialogPage
-        {
-            Caption = "MBXHub installer",
-            Heading = restart ? "Restart MusicBee now?" : "Close MBXHub Shell now?",
-            Text = (restart
-                ? "MBXDist will close MusicBee and its Shell, finish the update, then reopen MusicBee."
-                : "MBXDist will close the Shell and finish the update. MusicBee will stay closed.")
-                + $"\n\n{pending.Text}\n\n{root}",
-            Buttons = { now, later },
-            DefaultButton = later,
-            AllowCancel = true
-        };
-        if (TaskDialog.ShowDialog(owner, prompt) != now)
+        var message = (restart
+            ? "MBXDist will close MusicBee and its Shell, finish the update, then reopen MusicBee."
+            : "MBXDist will close the Shell and finish the update. MusicBee will stay closed.")
+            + $"\n\n{pending.Text}\n\n{root}";
+        if (!InstallerDialog.Confirm(owner, restart ? "Restart MusicBee now?" : "Close MBXHub Shell now?",
+            message, restart ? "Restart now" : "Close Shell and update", "Later"))
         {
             Trace.TraceInformation("Restart deferred for {0}.", root);
             return pending with { Text = pending.Text + " Choose Finish update when you’re ready." };

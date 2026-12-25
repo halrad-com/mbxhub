@@ -758,15 +758,32 @@ public sealed partial class InstallerForm
     {
         var source = plan.Source is PeerSource peer ? $"{peer.Hub.Name} ({Address(peer.Hub)})"
             : plan.Intent.PackageRoles is not null ? plan.Intent.Name : plan.Intent.Folder ?? plan.Intent.Name;
-        string Origin(string id) => plan.Intent.PackageRoles is null ? ""
-            : plan.Intent.FromPackage(id) ? " from package" : " from online";
-        var lines = plan.Items.Where(item => item.Selected).Select(item => InstallerPresenter.WithSignature(
-            $"{item.Action}{Origin(item.Id)}   {Path.Combine(plan.Intent.FolderFor(item.Id), SourceComponent.FileNameFor(item.Id))}\n{BuildLabel(item.Installed)} → {BuildLabel(item.Offered)}", item));
-        string text = $"Source — copy from {source}\nInstall to the following locations\n\n{string.Join("\n\n", lines)}";
-        if (plan.Source is PeerSource) text += "\n\n" + InstallerPresenter.PeerSignatureNote;
-        if (plan.Warning is not null) text += "\n\n" + plan.Warning;
-        if (!finishing && _state.Replication?.Pending == true) text += "\n\nTo finish the saved build instead, choose No and click Finish update.";
-        return MessageBox.Show(this, text + "\n\nInstall these files?", "Review MBXHub files",
-            MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        var grid = FileGrid("Files selected for installation");
+        foreach (var (name, weight) in new[] { ("File and destination", 30), ("Source", 21),
+            ("Installed", 19), ("Action", 14), ("Signature", 16) })
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = name, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable
+            });
+
+        foreach (var item in plan.Items.Where(item => item.Selected))
+        {
+            string file = SourceComponent.FileNameFor(item.Id);
+            string folder = plan.Intent.FolderFor(item.Id);
+            string origin = plan.Intent.PackageRoles is null ? "" : plan.Intent.FromPackage(item.Id) ? "Package\n" : "Online\n";
+            string action = item.Action.Replace(" (locked)", "\nRestart needed", StringComparison.Ordinal);
+            int index = grid.Rows.Add($"{file}\n{folder}", origin + BuildLabel(item.Offered),
+                BuildLabel(item.Installed), action, InstallerPresenter.SignatureLabel(item.Signature) ?? "Not checked yet");
+            grid.Rows[index].Cells[0].ToolTipText = Path.Combine(folder, file);
+        }
+        grid.CurrentCell = null;
+
+        string message = $"Source    {source}";
+        if (plan.Source is PeerSource) message += "\n\n" + InstallerPresenter.PeerSignatureNote;
+        if (plan.Warning is not null) message += "\n\n" + plan.Warning;
+        if (!finishing && _state.Replication?.Pending == true)
+            message += "\n\nTo finish the saved build instead, choose Cancel and click Finish update.";
+        return InstallerDialog.Confirm(this, "Review the selected files", message,
+            finishing ? "Finish update" : "Install files", details: grid);
     }
 }

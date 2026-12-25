@@ -23,7 +23,7 @@ public sealed partial class InstallerForm
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             Trace.TraceWarning("Could not open the package download. {0}", ex.Message);
-            MessageBox.Show(this, $"Open {url} in your browser to save the offline package.", Text);
+            InstallerDialog.Inform(this, "Get the offline package", $"Open {url} in your browser to save the offline package.");
         }
     }
 }

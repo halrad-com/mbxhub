@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Windows.Forms;
 using MBXDist.Core.Orchestration;
 
 namespace MBXDist.App;
@@ -30,19 +29,11 @@ public sealed partial class InstallerForm
             if (check.Status != SelfUpdateStatus.Available || check.LatestVersion is not { } latest)
                 return false;
 
-            var update = new TaskDialogButton("Update MBXDist");
-            var offline = new TaskDialogButton($"Get offline package ({UpdateSources.Current.OfflineChannel})");
-            var keep = new TaskDialogButton("Continue");
-            var answer = TaskDialog.ShowDialog(this, new TaskDialogPage
-            {
-                Caption = Text,
-                Heading = $"Update MBXDist from {AppInfo.Version} to {latest}?",
-                Text = "Updating restarts only the installer. It will then check for MBXHub and TrueDat updates. " +
-                    "Choose Continue to check with this version instead.",
-                Buttons = { update, offline, keep },
-                DefaultButton = keep,
-                AllowCancel = true
-            });
+            const string update = "Update MBXDist", keep = "Continue";
+            var offline = $"Get offline package ({UpdateSources.Current.OfflineChannel})";
+            var answer = InstallerDialog.Choose(this, $"Update MBXDist from {AppInfo.Version} to {latest}?",
+                "Updating restarts only the installer. It will then check for MBXHub and TrueDat updates. " +
+                "Choose Continue to check with this version instead.", keep, update, offline, keep);
             if (answer != update)
             {
                 if (answer == offline) GetOfflinePackage();
