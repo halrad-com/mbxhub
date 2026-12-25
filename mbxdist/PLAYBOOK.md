@@ -43,7 +43,7 @@ The month records when you packaged the files. The version identifies the Hub re
 
 **Fix forward.** Leave the published Stable build unchanged. Suppose someone reports a problem on Stable `0.5.5.4-EV9.2`. Repeat their steps on the current Preview, for example `0.5.5.5-EV5`. **Does it work in Preview?**
 
-- **Yes.** Tell them which Preview build works. No new build is needed for this issue.
+- **Yes.** Tell them which Preview build works and [how to switch channels](#switch-between-stable-and-preview). No new build is needed for this issue.
 - **No.** Describe the steps, what you expected and what happened. Fix the problem in the next Preview build, for example `0.5.5.5-EV6`. Repeat the same steps to verify the fix, then share the working version.
 
 A newer build becomes Stable only when you decide it has proven stable.
@@ -107,6 +107,25 @@ Hub and TrueDat releases can be published independently of MBXDist.
 | Cannot confirm a newer build | The files differ, but neither the versions nor the dates show which is newer. Check both builds. |
 | A file is not signed, or its signature is not valid | The review shows what each folder file's signature is. Files from your own folder need no signature unless the receiver's manifest sets `strict`, which requires HALRAD's signature on Hub, Shell, Cast, MBXGo and TrueDat. DiffyCat and the four TrueDat helpers are accepted unsigned either way. A signature that is present on Hub, Shell, Cast, MBXGo or TrueDat must be valid. Files from another Hub must be signed by HALRAD. |
 | Not in this build | The source has no copy. The installed file stays in place. |
+
+## Switch between Stable and Preview
+
+**You can return to Stable when its published build matches or is newer than both the Hub and Shell installed on this PC.** MBXDist checks the version and, when the version numbers match, the build stamp. The date on the all-in-one package has no effect.
+
+1. Open MBXDist for the MusicBee installation you want to update. If **Finish update** appears, finish that update first.
+2. Open **Settings** and find **Online updates**. If no channel is saved yet, use **Check online** to choose your first channel.
+3. From Stable, click **Check online to switch to Preview…**. From Preview, click **Check online to switch to Stable…**.
+4. Review the builds and destination. To move to Preview, choose **Update to Preview** for a newer build or **Switch to Preview** if the same build is already installed. To return to Stable, use the table below.
+
+| What Stable offers when you are on Preview | What to do |
+| --- | --- |
+| An older build, or a build MBXDist cannot verify | Stay on Preview and check again later. MBXDist blocks the switch. |
+| The exact build already installed | Choose **Switch to Stable**. MBXDist saves the channel without downloading the bundle. |
+| A newer build | Choose **Update to Stable**. MBXDist updates Hub and Shell and checks Cast and Go in the bundle. |
+
+Neither direction allows a downgrade. To cancel, choose **Stay on Stable** or **Stay on Preview**. If installation is interrupted, the previous channel stays active until **Finish update** succeeds. Future online checks follow the saved channel. Returning to Stable is always your choice.
+
+For example, if you installed Preview `0.5.5.5-EV5` for a fix, Stable `0.5.5.4-EV9.2` is still too old. Once that exact EV5 build becomes Stable, you can switch back without reinstalling anything. If you have since installed EV6, Stable must catch up to that build instead.
 
 ## Try a pull without changing MusicBee
 
@@ -186,10 +205,10 @@ Expect every selected component to report `verified`. Compare the hashes with th
 | Hold a destination file open during an update | After the client reports pending, disconnect the source, release the file and choose **Finish update**. Verify again offline. |
 | Remove an optional file from the next offer | The existing copy stays in place. Review the saved preference when the component returns. |
 | Reopen with the same config | Check the saved source, destination and selection. Unqualified CLI `check` and `update` must refuse a silent move to a channel. |
-| Return to a published channel | Finish pending work first. Open the client with the embedded catalog and the same config. Confirm the channel, destination and any downgrade. |
+| Return to Stable from Preview | Follow [Switch between Stable and Preview](#switch-between-stable-and-preview). Verify that an older Stable build is blocked, an identical build only changes the channel, and a newer build requires confirmation before installation. |
 | Launch on a clean Windows image without the x64 Desktop Runtime | Check the Windows runtime prompt, install the .NET 10 Desktop Runtime, and repeat the launch. |
 
-If a check fails, save the command output and `<config>.work\operations.jsonl` before retrying. Keep the config and work directory together until you finish recovery. The [channel trial](#stablepreview-carrier-and-installer-window) uses a separate client with an embedded catalog.
+If a check fails, save the command output and `<config>.work\operations.jsonl` before retrying. Keep the config and work directory together until you finish recovery. The [channel trial](#stablepreview-carrier-and-installer-window) uses the online checks in the installer window.
 
 ## 1. Prepare a package
 
@@ -251,7 +270,7 @@ Only then review the signed artifacts and marker together for an explicitly auth
 
 ## Recommendation reversal and certificate rotation
 
-A newer client may recommend an older package, but already-newer installations are `ahead` and remain untouched. This is not an automatic rollback. An explicit channel switch can authorize a downgrade. Peer and folder installs require confirmation of the reviewed versions.
+A newer client may recommend an older package, but already-newer installations are `ahead` and remain untouched. Switching Hub channels also preserves the installed build when the other channel is older. Peer and folder installs require confirmation of the reviewed versions.
 
 For certificate rotation, add the successor **SHA-256** certificate hash alongside the old pin, ship the transition client signed with the old certificate, then move to the new signer after clients have the transition. Remove the old pin only in a subsequent deliberate release.
 
@@ -272,4 +291,4 @@ The app embeds `Embedded/releases.json`, containing channel catalogs and exact v
 
 The current core payloads are `mb_MBXHub.dll` and `MBXHub.exe`, both placed together in MusicBee's Plugins folder. The local channel records identify Stable 0.5.5.3 and Preview 0.5.5.4. Their resource URLs are `core/<version>/<filename>` relative to the configured feed. These paths are not asserted to exist on the public feed. Stage copies of the exact signed files at these paths and validate before any signing or publication step.
 
-For a disposable GUI test, use `mbxdist.exe gui --config <absolute-test-state.json> --feed <test-http-url> --no-self-update`. Override any running MusicBee suggestion with **Choose destination…** and select a disposable folder. Verify both available versions, install Stable, switch to Preview, then deliberately return to Stable. Record versions, signatures, hashes, progress, pending behavior, and exit/result evidence. Do not use the operator's real MusicBee installation for this test.
+For a disposable GUI test, use `mbxdist.exe gui --config <absolute-test-state.json> --no-self-update`. Select a disposable MusicBee installation and confirm its destination before applying changes. **Check online** reads the live Hub channel list. Install Stable, then follow [Switch between Stable and Preview](#switch-between-stable-and-preview). Try returning to Stable and verify the result against the builds currently offered. Record versions, signatures, hashes, progress, pending behavior, and exit/result evidence. Do not use the operator's real MusicBee installation for this test.
