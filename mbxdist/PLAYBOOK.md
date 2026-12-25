@@ -20,10 +20,16 @@ Hub, TrueDat and MBXDist build independently. You can build MBXDist first or las
 | --- | --- | --- |
 | 1 | RestfulBee (Hub, Shell, Cast and Go) | Run `_build-all.cmd`, then `_casign.cmd`, then `_create-bundle.cmd`. |
 | 2 | TrueDat | Run `build-truedat.cmd`, then sign `dist\truedat\truedat.exe`. |
-| 3 | MBXDist | Run `build-mbxdist.cmd`, then `sign.cmd`, then `publish.cmd` to copy the signed installer to `S:\2612`. |
-| 4 | All-in-one package | Stage the signed Hub files and TrueDat files with the installer in `S:\2612`. Confirm the package version in `package.cmd`, then run it from that folder. |
+| 3 | MBXDist | Run `build-mbxdist.cmd`, then `sign.cmd`, then `publish.cmd` to copy the signed installer into the current month's staging folder. |
+| 4 | All-in-one package | Stage the final Hub and TrueDat files with the installer. Run `package.cmd` to create the self-extracting EXE in the same folder. |
 
-**Package last** so the archive includes the final signed files. To publish installer updates online, follow [Deploy MBXDist to mbxhub.com](#deploy-mbxdist-to-mbxhubcom).
+**Stage the installer.** `publish.cmd` copies only `bin\publish\mbxdist.exe` from the MBXDist repo to `S:\YYMM`, creating the month folder if needed. December 2026 uses `S:\2612` and January 2027 uses `S:\2701`. To use a different drive or share, set `MBXDIST_STAGE_ROOT` to its parent folder. The script appends the month automatically.
+
+**Package last** so the archive includes the final signed files. Keep `package.cmd`, `MBXDIST.lst`, `MBXDIST.sfx.txt` and `mbxdist.exe` together with the folders listed in `MBXDIST.lst`. You can move the whole staging folder. The script reads its inputs and creates the archive relative to its own location.
+
+The EXE name, title and opening text use `MBXDIST_YYMM_<Hub version>`. The local packaging date supplies the year and month. The version comes from `publish\mb_MBXHub.dll` in the staging folder. For example, packaging `0.5.5.5-EV5+src-82dba1aa.build-6B2D9AA0` in December 2026 produces `MBXDIST_2612_0.5.5.5-EV5.exe`. The script drops the metadata after `+` and leaves the template unchanged. If the file already exists, move or rename it before packaging again.
+
+To publish installer updates online, follow [Deploy MBXDist to mbxhub.com](#deploy-mbxdist-to-mbxhubcom).
 
 ## Build the internal client
 
@@ -63,7 +69,7 @@ For version `0.2.0`, [deploy-mbxdist.cmd](deploy-mbxdist.cmd) publishes these fi
 | --- | --- |
 | Hub Stable or Preview | Use the existing RestfulBee promotion and site deployment workflow. Publish the versioned Hub ZIPs before [channels.json](https://mbxhub.com/downloads/channels.json). Cast and Go travel in the Hub bundle when included. |
 | TrueDat or a helper | Sign TrueDat, preview with `deploy-truedat.cmd -Status`, then run `deploy-truedat.cmd`. It uploads changed ZIPs to `Z:\halrad.com\truedat\dist` and publishes the signed [file list](https://halrad.com/truedat/dist/manifest.json) last. |
-| All-in-one ZIP | `publish.cmd` copies the signed installer to `S:\2612\mbxdist.exe` for packaging. Upload the ZIP to `/preview/`. If its name changes, run `_promote-build.cmd -AllInOne <filename.zip> -Apply` in RestfulBee and deploy the updated `downloads/.htaccess` for the [offline download](https://mbxhub.com/downloads/all-in-one). |
+| All-in-one download | Upload the self-extracting EXE or ZIP to `/preview/`. If its name changes, run `_promote-build.cmd -AllInOne <filename> -Apply` in RestfulBee and deploy the updated `downloads/.htaccess` for the [offline download](https://mbxhub.com/downloads/all-in-one). |
 
 Hub and TrueDat releases can be published independently of MBXDist.
 
