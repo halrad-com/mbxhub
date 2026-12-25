@@ -152,9 +152,11 @@ public sealed partial class InstallerForm
         _review.Text = PendingHeld ? "&Review current files" : IsOnline ? "Use &local files" : "&Refresh";
         _review.Visible = _sources.SelectedItem is not null;
         _hubs.Visible = _details.Visible = _scanAgain.Visible = _sharingOnly.Visible = IsPeer;
-        _sourcePath.Visible = _trueDat.Visible = _diffyCat.Visible = local && !IsPeer;
+        _sourcePath.Visible = _diffyCat.Visible = local && !IsPeer;
+        _trueDat.Visible = local && !IsPeer || IsOnline;
+        _choices.Visible = local || IsOnline;
+        _cast.Visible = _go.Visible = _browseSource.Visible = _components.Visible = local;
         ShowLibraryPicker();
-        _browseSource.Visible = _choices.Visible = _components.Visible = local;
         _browseSource.Text = IsPeer ? "Use a source &folder…" : "Choose &source…";
         _apply.Visible = _sources.SelectedItem is not null;
         if (_sources.SelectedItem is null) ShowSettings(true);
@@ -427,7 +429,7 @@ public sealed partial class InstallerForm
         return null;
     }
 
-    private async Task ReviewLocalAsync(int revision, string destination, CancellationToken token)
+    private async Task PrepareFoldersAsync(CancellationToken token)
     {
         // Receiver preferences win over the template. Never reload defaults into pending work.
         if (!PendingHeld)
@@ -442,7 +444,7 @@ public sealed partial class InstallerForm
                 if (token.IsCancellationRequested) return;
             }
         }
-        if (_sources.SelectedItem is InstallerPresenter.Internal && _suggestTrueDat && _presenter.Destination.Length > 0)
+        if ((_sources.SelectedItem is InstallerPresenter.Internal || IsOnline) && _suggestTrueDat && _presenter.Destination.Length > 0)
         {
             if (_disk.SuggestedTrueDat is { } path && _folders.TrueDat is null &&
                 (_folders.Layout ?? InstallManifest.Default).SameLayout(InstallManifest.Default))
@@ -455,6 +457,12 @@ public sealed partial class InstallerForm
         }
         SelectInstalled();
         ShowLibraryPicker();
+    }
+
+    private async Task ReviewLocalAsync(int revision, string destination, CancellationToken token)
+    {
+        await PrepareFoldersAsync(token);
+        if (token.IsCancellationRequested) return;
         ResetOffer();
         if (_sources.SelectedItem is null) { _status.Text = "Choose Peer or Internal to see the available builds."; return; }
         IReplicationSource source;

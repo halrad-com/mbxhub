@@ -60,13 +60,15 @@ internal sealed class LiveChannelSource : IReplicationSource
     private sealed record Entry(string Version, string Stage, string Build, Bundle Bundle);
     private sealed record Channels(Entry? Stable = null, Entry? Preview = null);
     private sealed record ChannelList(int SchemaVersion, Channels Channels);
-    private static readonly JsonSerializerOptions Json = new()
+    internal static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 8, AllowDuplicateProperties = false,
         RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true
     };
 
-    public LiveRelease Release { get; }
+    public LiveRelease? Release { get; }
+    private readonly LiveTrueDat? _tools;
+    public bool IncludesTrueDat => _tools is not null;
     public SourceInventory Inventory { get; }
     private readonly Dictionary<string, byte[]> _files;
 
@@ -78,6 +80,29 @@ internal sealed class LiveChannelSource : IReplicationSource
             $"{release.Channel} {release.Label}", release.Sha256, components.AsReadOnly());
         Inventory.Validate();
     }
+
+    // A TrueDat-only update never needs a Hub ZIP or a channel change.
+    private LiveChannelSource(LiveChannelSource? hub, LiveTrueDat tools, IReadOnlyList<SourceComponent> changes)
+    {
+        Release = hub?.Release;
+        _files = hub?._files ?? new();
+        _tools = tools;
+        if (changes.Count == 0 || changes.Any(file => !tools.Components.Contains(file)))
+            throw new InvalidDataException("Review the published TrueDat files again.");
+
+        var files = hub?.Inventory.Components.ToList() ?? new List<SourceComponent>();
+        files.AddRange(changes);
+        var snapshot = hub is null ? tools.Snapshot : Convert.ToHexStringLower(SHA256.HashData(
+            System.Text.Encoding.ASCII.GetBytes(hub.Inventory.SnapshotId + tools.Snapshot)));
+        Inventory = new SourceInventory("online", hub is null ? "TrueDat" : hub.Inventory.Name + " and TrueDat",
+            snapshot, files.AsReadOnly());
+        Inventory.ValidateLive(hub is not null, true);
+    }
+
+    public static LiveChannelSource WithTrueDat(LiveChannelSource? hub, LiveTrueDat tools,
+        IReadOnlyList<SourceComponent> changes) => new(hub, tools, changes);
+
+    public DateTime? ModifiedUtc(string id) => _tools?.ModifiedUtc(id);
 
     private static void Validate(LiveRelease release)
     {
@@ -124,7 +149,7 @@ internal sealed class LiveChannelSource : IReplicationSource
         return result;
     }
 
-    private static async Task<byte[]> FetchAsync(Uri url, int limit, int seconds, CancellationToken ct)
+    internal static async Task<byte[]> FetchAsync(Uri url, int limit, int seconds, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
@@ -211,7 +236,12 @@ internal sealed class LiveChannelSource : IReplicationSource
     public Task StageAsync(string componentId, string snapshotId, string destination, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (snapshotId != Inventory.SnapshotId || !_files.TryGetValue(componentId, out var bytes))
+        if (snapshotId != Inventory.SnapshotId)
+            throw new InvalidDataException("The download changed. Check online again.");
+        if (_tools is not null && Inventory.Components.Any(file => file.Id == componentId)
+            && SourceComponent.IsTrueDat(componentId))
+            return _tools.StageAsync(componentId, destination, ct);
+        if (!_files.TryGetValue(componentId, out var bytes))
             throw new InvalidDataException("The selected file is not part of the reviewed online build.");
         return WriteNewAsync(destination, bytes, ct);
     }

@@ -470,10 +470,11 @@ public sealed partial class InstallerForm : Form
     private void ShowLibraryPicker()
     {
         bool local = _sources.SelectedItem is InstallerPresenter.Internal;
-        _library.Visible = _libraryLabel.Visible = local && _library.Items.Count > 1 &&
-            (_trueDat.Checked && _folders.TrueDat is null || _diffyCat.Checked && _folders.DiffyCat is null);
+        _library.Visible = _libraryLabel.Visible = _library.Items.Count > 1 &&
+            ((local || IsOnline) && _trueDat.Checked && _folders.TrueDat is null
+            || local && _diffyCat.Checked && _folders.DiffyCat is null);
         _libraryLabel.Text = _folders.Library is null ? "Choose a default library" : "Default library";
-        _trueDatLocation.Visible = local && _trueDat.Checked && _presenter.Destination.Length > 0;
+        _trueDatLocation.Visible = (local || IsOnline) && _trueDat.Checked && _presenter.Destination.Length > 0;
         if (!_trueDatLocation.Visible) return;
 
         var defaultPath = (_folders with { TrueDat = null }).For(_presenter.Destination, "truedat");
@@ -571,7 +572,7 @@ public sealed partial class InstallerForm : Form
             var destination = _presenter.Destination;
             if (_sources.SelectedItem is OnlineChoice choice)
             {
-                await ReviewOnlineAsync(choice.Release, revision, destination, token);
+                await ReviewOnlineAsync(choice, revision, destination, token);
                 return;
             }
             if (_sources.SelectedItem is not ReleaseChannel channel)
@@ -785,7 +786,8 @@ public sealed partial class InstallerForm : Form
                 }
                 // A resumed online update has no live offer in a newly opened window.
                 // Leave its result visible instead of comparing an unrelated folder.
-                if (operation == Operation.Resume && _state.Replication?.LiveChannel is not null && !IsOnline)
+                if (operation == Operation.Resume && !IsOnline &&
+                    _state.Replication is { LiveChannel: not null } or { LiveTrueDat: true })
                 {
                     _summary.Rows.Clear();
                     _locations.Text = _installed.Text;

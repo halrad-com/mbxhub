@@ -33,6 +33,9 @@ public sealed record ReplicationState(string? HubId, string? Folder, string Name
     Dictionary<string, string?> Previous, bool Pending)
 {
     public ReleaseChannel? LiveChannel { get; init; }
+    // A TrueDat-only download follows no Hub channel.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LiveTrueDat { get; init; }
     public ComponentFolders Folders { get; init; } = new();
     public bool TrueDat { get; init; }
     public bool DiffyCat { get; init; }

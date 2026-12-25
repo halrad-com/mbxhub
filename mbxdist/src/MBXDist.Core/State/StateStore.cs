@@ -37,14 +37,16 @@ public sealed class StateStore
         void Validate(ReplicationState local)
         {
             static bool Hash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
-            var roles = local.Folder is null ? SourceComponent.Ids : SourceComponent.FolderIds;
+            var roles = local.Folder is null && !local.LiveTrueDat ? SourceComponent.Ids : SourceComponent.FolderIds;
             if (local.Folders is null) throw new InvalidDataException("Missing component destinations.");
             local.Folders.Validate();
-            if (local.LiveChannel is { } channel)
+            if (local.LiveChannel is not null || local.LiveTrueDat)
             {
-                if (!Enum.IsDefined(channel) || local.Folder is not null || local.HubId is not null
-                    || local.HubAddress is not null || state.LiveChannel is { } saved && channel != saved)
-                    throw new InvalidDataException("Invalid online channel record.");
+                if (local.Folder is not null || local.HubId is not null || local.HubAddress is not null
+                    || local.LiveTrueDat != local.TrueDat || local.DiffyCat
+                    || local.LiveChannel is { } channel && (!Enum.IsDefined(channel)
+                        || state.LiveChannel is { } saved && channel != saved))
+                    throw new InvalidDataException("Invalid online installation record.");
             }
             else if ((local.HubId is null) == (local.Folder is null)
                 || local.HubId is not null && string.IsNullOrWhiteSpace(local.HubId))
@@ -60,7 +62,8 @@ public sealed class StateStore
                     || string.IsNullOrWhiteSpace(c.ProductVersion)
                     || !local.Previous.TryGetValue(c.Id, out var old) || old is not null && !Hash(old))
                 || local.Components.Select(c => c.Id).Distinct().Count() != local.Components.Count
-                || local.TrueDat != local.Components.Any(c => c.Id == "truedat" || SourceComponent.HelperIds.Contains(c.Id))
+                || local.TrueDat != local.Components.Any(c => SourceComponent.IsTrueDat(c.Id))
+                || local.LiveTrueDat && local.LiveChannel is null && local.Components.Any(c => !SourceComponent.IsTrueDat(c.Id))
                 || local.DiffyCat != local.Components.Any(c => c.Id == "diffycat")
                 || local.Waiting is { } waiting && (!local.Pending || waiting.Count == 0
                     || waiting.Distinct().Count() != waiting.Count || waiting.Any(id => !local.Components.Any(c => c.Id == id)))
@@ -72,9 +75,10 @@ public sealed class StateStore
                     || !Path.IsPathFullyQualified(k.Folder ?? "") || local.Components.Any(c => c.Id == f.Id))
                 || local.Kept.Select(k => k.File.Id).Distinct().Count() != local.Kept.Count)
                 throw new InvalidDataException("Invalid replication record.");
-            // A pending download must retain both identities, even when only one is waiting.
-            if (local.LiveChannel is not null && local.Pending)
-                new SourceInventory("online", local.Name, local.SnapshotId, local.Components).Validate();
+            // A pending record retains the complete reviewed set, even if one file is waiting.
+            if ((local.LiveChannel is not null || local.LiveTrueDat) && local.Pending)
+                new SourceInventory("online", local.Name, local.SnapshotId, local.Components)
+                    .ValidateLive(local.LiveChannel is not null, local.LiveTrueDat);
         }
     }
     public IDisposable AcquireLock()

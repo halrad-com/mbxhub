@@ -10,6 +10,7 @@ public sealed record SourceComponent(string Id, string Version, string ProductVe
 
     public static IReadOnlyList<string> Ids => InstallManifest.Default.PeerRoles;
     public static IReadOnlyList<string> HelperIds => InstallManifest.Default.Helpers;
+    public static bool IsTrueDat(string id) => id == "truedat" || HelperIds.Contains(id);
     public static IReadOnlyList<string> FolderIds => InstallManifest.Default.Roles;
 
     [JsonIgnore]
@@ -37,6 +38,17 @@ public sealed record SourceInventory(string HubId, string Name, string SnapshotI
 
     public void Validate() => ValidateAgainst(SourceComponent.Ids);
     public void ValidateFolder() => ValidateAgainst(SourceComponent.FolderIds);
+
+    // The online Hub always includes its Shell. TrueDat may supply just the
+    // program or an individual missing helper, without extending peer roles.
+    public void ValidateLive(bool hub, bool trueDat)
+    {
+        ValidateParts(folder: trueDat);
+        var plugins = Components.Where(c => !SourceComponent.IsTrueDat(c.Id)).ToArray();
+        if (Components.Count == 0 || hub != (plugins.Length > 0) || trueDat != (plugins.Length < Components.Count))
+            throw new InvalidDataException("The downloaded files do not match the selected packages.");
+        if (hub) (this with { Components = plugins }).Validate();
+    }
 
     /// <summary>Check each file on its own. Any subset is valid, including Hub without Shell.</summary>
     public void ValidateParts(bool folder) => ValidateAgainst(folder ? SourceComponent.FolderIds : SourceComponent.Ids, parts: true);
