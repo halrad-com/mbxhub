@@ -1,0 +1,1 @@
+copy .\bin\publish\mbxdist.exe s:\2612\mbxdist.exe
