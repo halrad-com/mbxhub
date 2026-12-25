@@ -11,6 +11,91 @@ namespace MBXDist.App;
 public sealed partial class InstallerForm
 {
     private readonly Button _checkOnline = new() { Text = "Check &online", AutoSize = true };
+    private readonly Label _channelLabel = Note("Online channel");
+    private readonly Button _changeChannel = new() { AutoSize = true };
+
+    private static ReleaseChannel OtherChannel(ReleaseChannel current) =>
+        current == ReleaseChannel.Stable ? ReleaseChannel.Preview : ReleaseChannel.Stable;
+
+    private void ShowChannelAction()
+    {
+        var current = _state.InstalledChannel();
+        _channelLabel.Visible = _changeChannel.Visible = current.HasValue;
+        if (current is not { } channel) return;
+        _channelLabel.Text = $"Online updates    {channel}";
+        _changeChannel.Text = $"Check online to switch to {OtherChannel(channel)}…";
+        _changeChannel.Enabled = CanCheckOnline;
+    }
+
+    // Only this Settings action can authorize a change. It never reuses an old
+    // online choice or installs a package from another channel.
+    private async Task<(OnlineChoice Choice, ReplicationPlan? Plan)> PrepareChannelChangeAsync()
+    {
+        var current = _state.InstalledChannel() ?? throw new InvalidOperationException("Choose a channel with Check online first.");
+        var target = OtherChannel(current);
+        var destination = InstallerPreferences.OwnedDestination(_state);
+        if (destination is null || !SameFolder(destination, _presenter.Destination))
+            throw new InvalidOperationException("Select the installed MusicBee folder before changing channels.");
+
+        _status.Text = $"Checking {target} online…";
+        Trace.TraceInformation("Checking {0} for a switch from {1}.", target, current);
+        var releases = await LiveChannelSource.CheckAsync(CancellationToken.None);
+        if (!releases.TryGetValue(target, out var release))
+            throw new InvalidOperationException($"No {target} build is published. Your channel is still {current}.");
+
+        var folders = _folders;
+        var layout = folders.Layout ?? InstallManifest.Default;
+        var disk = await Task.Run(() => layout.PeerRoles.ToDictionary(id => id, id =>
+        {
+            var path = FeedValidation.UnderRoot(folders.For(destination, id), SourceComponent.FileNameFor(id));
+            if (layout.Group(id) == "hub" && File.Exists(path + ".pending"))
+                throw new IOException("Finish the pending Hub and Shell update before changing channels.");
+            return InstalledAt(id, path);
+        }));
+        if (disk["hub"].File is not { } hub || disk["shell"].File is not { } shell)
+            throw new InvalidOperationException("Cannot read both the installed Hub and Shell. Check the destination in Settings.");
+
+        var installed = BuildLabel(hub.ProductVersion);
+        if (hub.ProductVersion != shell.ProductVersion)
+            installed += $" (Shell {BuildLabel(shell.ProductVersion)})";
+        var changes = new[] { release.Compare(hub), release.Compare(shell) };
+        if (changes.Contains(BuildChange.Older))
+            throw new InvalidOperationException($"{target} {release.Label} is older than the installed {installed}. " +
+                $"You can switch when {target} matches or exceeds your installed build.");
+        if (changes.Any(change => change is not (BuildChange.Identical or BuildChange.Newer)))
+            throw new InvalidOperationException($"Cannot confirm {target} matches or exceeds the installed Hub and Shell. Keeping {current}.");
+
+        bool same = changes.All(change => change == BuildChange.Identical);
+        var confirm = new TaskDialogButton(same ? $"Switch to {target}" : $"Update to {target}");
+        var keep = new TaskDialogButton($"Stay on {current}");
+        var answer = TaskDialog.ShowDialog(this, new TaskDialogPage
+        {
+            Caption = Text,
+            Heading = $"Switch from {current} to {target}?",
+            Text = $"Installed    {installed}\n{target}    {release.Label}\n{destination}\n\n" +
+                (same ? "This build is already installed. No files will be downloaded."
+                      : "MBXDist will update Hub and Shell and check Cast and Go in the bundle.") +
+                $"\nFuture online updates will follow {target}." +
+                (target == ReleaseChannel.Preview ? " You can return when Stable catches up to your installed build." : ""),
+            Buttons = { confirm, keep },
+            DefaultButton = keep,
+            AllowCancel = true
+        });
+        if (answer != confirm) throw new OperationCanceledException($"Kept {current}. No files were changed.");
+
+        var choice = new OnlineChoice(release, releases.GetValueOrDefault(current),
+            (_sources.SelectedItem as OnlineChoice)?.Tools, null, null);
+        if (same)
+        {
+            await Task.Run(() => _service.RememberCurrentChannel(_config, _state, target, release));
+            return (choice, null);
+        }
+
+        var review = new OnlineReview(release, null, null, null, [], disk, destination, folders,
+            target, false, InstallerPreferences.StateKey(_state));
+        return (choice, await PrepareOnlineAsync(review, current));
+    }
+
     private bool _selectingSource;
     private OnlineReview? _onlineReview;
     private bool CanCheckOnline => _state.Replication?.Pending != true &&
@@ -196,12 +281,23 @@ public sealed partial class InstallerForm
         }
         if (IsDisposed || token.IsCancellationRequested) return;
 
+        SelectOnlineSource(choice, failure is not null && wasPeer);
+        await ChangeSourceAsync();
+        if (!IsDisposed && !_presenter.Busy && !IsOnline)
+        {
+            if (failure is not null) _status.Text = failure + "\n" + _status.Text;
+            if (_installerUpdateNote is not null) _status.Text += "\n" + _installerUpdateNote;
+        }
+    }
+
+    private void SelectOnlineSource(OnlineChoice? choice, bool keepPeer = false)
+    {
         _selectingSource = true;
         try
         {
             foreach (var old in _sources.Items.OfType<OnlineChoice>().ToArray()) _sources.Items.Remove(old);
             if (choice is null)
-                _sources.SelectedItem = failure is not null && wasPeer ? InstallerPresenter.Peer : InstallerPresenter.Internal;
+                _sources.SelectedItem = keepPeer ? InstallerPresenter.Peer : InstallerPresenter.Internal;
             else
             {
                 _sources.Items.Add(choice);
@@ -212,12 +308,6 @@ public sealed partial class InstallerForm
             }
         }
         finally { _selectingSource = false; }
-        await ChangeSourceAsync();
-        if (!IsDisposed && !_presenter.Busy && !IsOnline)
-        {
-            if (failure is not null) _status.Text = failure + "\n" + _status.Text;
-            if (_installerUpdateNote is not null) _status.Text += "\n" + _installerUpdateNote;
-        }
     }
 
     private DiskFile InstalledAt(string id, string path)
@@ -345,6 +435,7 @@ public sealed partial class InstallerForm
         {
             var draft = InstallerPreferences.Load(_config, _state);
             _state = _service.RememberCurrentChannel(_config, _state, release.Channel);
+            ShowChannelAction();
             draft?.Save(_config, _state);
         }
 
@@ -457,7 +548,7 @@ public sealed partial class InstallerForm
         _status.Text = string.Join("\n", notes);
     }
 
-    private async Task<ReplicationPlan> PrepareOnlineAsync(OnlineReview review)
+    private async Task<ReplicationPlan> PrepareOnlineAsync(OnlineReview review, ReleaseChannel? switchFrom = null)
     {
         _status.Text = review.Download is { } release
             ? $"Downloading and verifying {release.Channel} {release.Label}…" : "Preparing the selected files…";
@@ -489,14 +580,15 @@ public sealed partial class InstallerForm
             if (downloads.Count > 0)
                 online = LiveChannelSource.WithTrueDat(online, review.Tools!, downloads);
             var source = new ThreeWaySource(review.Package, review.Bundled, online, review.Channel, selected);
-            return _service.PlanComparison(_config, review.Destination, source, review.Folders);
+            return _service.PlanComparison(_config, review.Destination, source, review.Folders, switchFrom);
         });
         if (plan.Fingerprint != review.StateKey || plan.Intent.Components.Any(file =>
             !plan.Intent.Previous.TryGetValue(file.Id, out var actual) || actual != review.Installed[file.Id].File?.Sha256))
             throw new IOException("The installation changed. Check online again before updating.");
         if (plan.Blocker is not null || !plan.HasChanges)
             throw new InvalidOperationException(plan.Blocker ?? "There are no files to update.");
-        if (!InstallerPresenter.CanApplyFromSummary(plan, _state) && !ConfirmReplication(plan))
+        bool confirmedSwitch = switchFrom is not null && plan.Warning is null;
+        if (!confirmedSwitch && !InstallerPresenter.CanApplyFromSummary(plan, _state) && !ConfirmReplication(plan))
             throw new OperationCanceledException("Installation canceled. No files were changed.");
         return plan;
     }

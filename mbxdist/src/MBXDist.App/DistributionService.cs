@@ -333,8 +333,12 @@ public sealed partial class DistributionService
                 if (!order.Contains(CoreId)) order.Add(CoreId);
                 CheckPublicSwitch(state.Replication);
             }
+            bool coreSwitch = graph.Contains(CoreId) && (switching || options.SwitchChannel);
+            if (graph.Contains(CoreId) && !coreSwitch && state.InstalledChannel() is { } current && current != _channel)
+                throw new InvalidDataException($"This installation follows {current}. Use --switch-channel to change Hub channels.");
+            using var destinationLocks = options.DryRun ? null : AcquireDestinationLocks(owners.Keys);
+            if (coreSwitch) CheckCatalogSwitch(state, service);
             if (options.DryRun) return Output(0, new InstallPreview(true, order, _channel), order.Count == 0 ? "No changes." : "Would apply: " + string.Join(", ", order));
-            using var destinationLocks = AcquireDestinationLocks(owners.Keys);
             // Another config may have changed files since inspection. Recompute under destination locks.
             order = graph.Where(id => !state.Packages.TryGetValue(id, out var installed) || installed.Version != _manifest(id).Version
                 || state.InProgress.ContainsKey(id) || CheckManifest(_manifest(id), service) is not null).ToList();
@@ -344,7 +348,7 @@ public sealed partial class DistributionService
                 state.Replication = null;
             }
             state.PendingChannel = _channel;
-            state.PendingSwitch = switching;
+            state.PendingSwitch = switching || coreSwitch;
             // Journal the complete intended operation before the first package can change.
             foreach (var id in order) state.InProgress[id] = _manifest(id).Version;
             store.Save(state);
@@ -364,7 +368,14 @@ public sealed partial class DistributionService
                 results.Add(result); if (!result.AllApplied) blocked.Add(id);
             }
             int exit = results.Any(p => p.Resources.Any(r => r.VerificationFailed)) ? 30 : results.Any(p => p.AnyFailed) ? 1 : results.Any(p => p.AnyPending) ? 20 : 0;
-            if (exit == 0 && state.InProgress.Count == 0) { if (order.Count > 0 || switching) state.Channel = _channel; state.PendingChannel = null; state.PendingSwitch = false; store.Save(state); }
+            if (exit == 0 && state.InProgress.Count == 0)
+            {
+                if (order.Count > 0 || switching) state.Channel = _channel;
+                if (coreSwitch) state.LiveChannel = _channel;
+                state.PendingChannel = null;
+                state.PendingSwitch = false;
+                store.Save(state);
+            }
             Log(exit == 0 ? "Information" : "Warning", $"{options.Verb} exit={exit}");
             return Output(exit, new { packages = results, channel = _channel }, results.Count == 0 ? "No changes." : string.Join(Environment.NewLine, results.SelectMany(p => p.Resources.Select(r => $"{p.Id}/{r.Filename}: {r.Error ?? r.Applied?.ToString()}"))));
         }
@@ -372,6 +383,30 @@ public sealed partial class DistributionService
         finally { (network as IDisposable)?.Dispose(); }
     }
 
+
+    // The embedded catalog has no build stamp. An equal version is safe only for the exact published files.
+    private void CheckCatalogSwitch(LocalState state, UpdateService service)
+    {
+        var manifest = _manifest(CoreId);
+        var offered = PackageVersion.Parse(manifest.Version);
+        if (state.Packages.TryGetValue(CoreId, out var prior) && offered.CompareTo(PackageVersion.Parse(prior.Version)) < 0)
+            throw new VerificationException($"{_channel} {manifest.Version} is older than the installed MBXHub {prior.Version}.");
+
+        foreach (string id in new[] { "hub", "shell" })
+        {
+            var name = SourceComponent.FileNameFor(id);
+            var resource = manifest.Resources.SingleOrDefault(r => string.Equals(r.Filename, name, StringComparison.OrdinalIgnoreCase))
+                ?? throw new VerificationException($"The {_channel} catalog is missing {name}.");
+            var path = service.ResolveTarget(resource);
+            if (File.Exists(path + ".pending") && (!state.InProgress.ContainsKey(CoreId) || service.VerifyFile(resource, path + ".pending") is not null))
+                throw new VerificationException($"Resolve the pending copy of {name} before switching channels.");
+            if (service.VerifyFile(resource, path) is null) continue;
+            var actual = ReadOnlineDestination(id, path);
+            if (actual is null && prior is null && state.InstalledChannel() is null) continue;
+            if (actual is null || offered.CompareTo(PackageVersion.Parse(actual.Version)) <= 0)
+                throw new VerificationException($"Cannot confirm {_channel} offers the same or a newer {name}. Use Check online to compare builds.");
+        }
+    }
 
     private sealed class HeldLocks(List<FileStream> streams) : IDisposable
     { public void Dispose() { foreach (var stream in streams) stream.Dispose(); } }

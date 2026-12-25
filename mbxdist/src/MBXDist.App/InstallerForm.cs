@@ -137,6 +137,9 @@ public sealed partial class InstallerForm : Form
         _sources.Items.AddRange([InstallerPresenter.Peer, InstallerPresenter.Internal]);
         Row(Line(new Label { Text = "&Source", AutoSize = true, Margin = new Padding(3, 7, 8, 3) }, _sources,
             _sharingOnly, _scanAgain, _browseSource));
+        _channelLabel.Margin = new Padding(3, 7, 8, 3);
+        Row(Line(_channelLabel, _changeChannel));
+        _changeChannel.Click += async (_, _) => await RunOperationAsync(Operation.ChangeChannel);
         Row(_installed);
         _available.Text = "";
         Row(_available);
@@ -526,6 +529,7 @@ public sealed partial class InstallerForm : Form
             : state.Packages.TryGetValue(Package, out var package) ? $"Recorded installation   {package.Version}" : "";
         if (saved?.Pending != true) _replacing = false;
         _checkOnline.Visible = CanCheckOnline;
+        ShowChannelAction();
         _review.Text = PendingHeld ? "&Review current files" : IsOnline ? "Use &local files" : "&Refresh";
         _discard.Visible = _replacing;
         _resume.Visible = saved?.Pending == true;
@@ -611,7 +615,7 @@ public sealed partial class InstallerForm : Form
         catch (Exception ex) { if (!token.IsCancellationRequested) _status.Text = ex.Message; }
     }
 
-    private enum Operation { Apply, Resume, Verify, Discard }
+    private enum Operation { Apply, Resume, Verify, Discard, ChangeChannel }
 
     private async Task<DistributionResult> OfferRestartAsync(DistributionResult pending, InstallPlan? published,
         ReplicationState? intent, IProgress<InstallProgress> progress)
@@ -658,6 +662,8 @@ public sealed partial class InstallerForm : Form
         var local = operation == Operation.Apply ? _replication : null;
         var online = operation == Operation.Apply ? _onlineReview : null;
         ReplicationState? reviewed = null;
+        OnlineChoice? channelChoice = null;
+        bool resumingSwitch = operation == Operation.Resume && _state.PendingSwitch;
         if (_presenter.Busy) return;
         if (operation == Operation.Apply)
         {
@@ -668,6 +674,10 @@ public sealed partial class InstallerForm : Form
                 MessageBox.Show(this, InstallerPresenter.PublishedSwitchNotice(previous, published), "Switch to a published channel",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             if (!_presenter.TryBeginApply()) return;
+        }
+        else if (operation == Operation.ChangeChannel)
+        {
+            if (!CanCheckOnline || !_presenter.TryBeginOperation()) return;
         }
         else
         {
@@ -718,9 +728,13 @@ public sealed partial class InstallerForm : Form
         try
         {
             var progress = new Progress<InstallProgress>(p => { if (_presenter.Busy) _status.Text = p.Message; });
+            if (operation == Operation.ChangeChannel)
+                (channelChoice, local) = await PrepareChannelChangeAsync();
             if (online is not null) local = await PrepareOnlineAsync(online);
             var result = await Task.Run(() => operation switch
             {
+                Operation.ChangeChannel when local is null => Task.FromResult(new DistributionResult(
+                    0, new { changedChannel = true }, "Update channel saved.", channelChoice!.Release!.Channel)),
                 Operation.Discard => Task.FromResult(_service.DiscardPending(_config, InstallerPreferences.StateKey(_state))),
                 Operation.Resume when reviewed is not null => _service.ResumeReviewedAsync(_config, reviewed, progress),
                 Operation.Resume => _service.ResumeReplicationAsync(_config, progress),
@@ -736,13 +750,15 @@ public sealed partial class InstallerForm : Form
             handedOff = result.HandedOff;
             recoveryWarning = (result.Value as DistributionService.CompletedUpdate)?.Warning;
             verified = operation == Operation.Verify && result.ExitCode == 0;
-            refreshLocal = result.ExitCode == 0 && (_sources.SelectedItem is string || IsOnline || operation == Operation.Discard);
+            refreshLocal = result.ExitCode == 0 && (_sources.SelectedItem is string || IsOnline || operation is Operation.Discard or Operation.ChangeChannel);
             _status.Text = result.Text;
             if (result.ExitCode == 20) _summary.Rows.Clear();
         }
         catch (Exception ex)
         {
             _status.Text = ex.Message;
+            if (operation == Operation.ChangeChannel)
+                System.Diagnostics.Trace.TraceInformation("Channel change stopped. {0}", ex.Message);
             resumeFailed = operation == Operation.Resume;
             if (resumeFailed) System.Diagnostics.Trace.TraceWarning("Finish update failed. {0}", ex.Message);
         }
@@ -759,6 +775,32 @@ public sealed partial class InstallerForm : Form
             await ReadStateAsync();
             if (IsDisposed) return;
             _inputs.Enabled = _actions.Enabled = true;
+            // An interrupted switch may finish after the old channel's review was shown.
+            // Never leave that offer armed or selectable after the subscription changes.
+            if (channelChoice?.Release is { } target && _state.InstalledChannel() == target.Channel && refreshLocal)
+            {
+                RememberSelection();
+                SelectOnlineSource(channelChoice);
+                await ChangeSourceAsync();
+                if (!IsDisposed && !_presenter.Busy)
+                    _status.Text = $"Now following {target.Channel}. " + (recoveryWarning ?? _status.Text);
+                return;
+            }
+            var operationText = _status.Text;
+            bool staleOffer = _state.InstalledChannel() is { } current &&
+                _sources.Items.OfType<OnlineChoice>().Any(item => item.Release is { } offer && offer.Channel != current);
+            if (staleOffer)
+            {
+                SelectOnlineSource(null);
+                await ChangeSourceAsync();
+                if (IsDisposed) return;
+            }
+            if (operation == Operation.ChangeChannel && !refreshLocal && !PendingHeld)
+            {
+                if (!staleOffer) await ReviewAsync();
+                if (!IsDisposed && !_presenter.Busy) _status.Text = operationText;
+                return;
+            }
             if (resumeFailed && PendingHeld)
                 _status.Text += "\nChoose Review current files to compare again or discard the saved update.";
             if (pendingMessage is not null)
@@ -780,8 +822,10 @@ public sealed partial class InstallerForm : Form
                 if (operation == Operation.Resume && !IsOnline &&
                     _state.Replication is { LiveChannel: not null } or { LiveTrueDat: true } or { PackageRoles: not null })
                 {
+                    CancelReview();
                     _summary.Rows.Clear();
                     _locations.Text = _installed.Text;
+                    _status.Text = resumingSwitch ? $"Now following {_state.InstalledChannel()}. " + operationText : operationText;
                 }
                 else await ReviewAsync();
                 if (verified && !IsDisposed && !_presenter.Busy)

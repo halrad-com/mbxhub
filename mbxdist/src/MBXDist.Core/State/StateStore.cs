@@ -40,9 +40,12 @@ public sealed class StateStore
             var roles = local.Folder is null && !local.LiveTrueDat ? SourceComponent.Ids : SourceComponent.FolderIds;
             if (local.Folders is null) throw new InvalidDataException("Missing component destinations.");
             local.Folders.Validate();
+            // The saved subscription remains active until the complete online switch succeeds.
+            bool changingChannel = local.Pending && state.PendingSwitch && state.PendingChannel is null
+                && local.PackageRoles is { Count: 0 } && !local.LiveTrueDat && local.Folder is null;
             if (local.TrueDatProof is not null && !local.LiveTrueDat
                 || local.LiveChannel is { } channel && (!Enum.IsDefined(channel)
-                    || state.LiveChannel is { } saved && channel != saved))
+                    || state.LiveChannel is { } saved && channel != saved && !changingChannel))
                 throw new InvalidDataException("Invalid online installation record.");
             if (local.PackageRoles is { } rolesFromPackage)
             {

@@ -52,27 +52,55 @@ public sealed partial class DistributionService
     internal Task<LiveChannelSource> DownloadLiveAsync(LiveRelease release, CancellationToken ct) =>
         LiveChannelSource.DownloadAsync(release, new ComponentIdentity(_signature, _policy).Read, ct);
 
-    private static void CheckLiveChoice(LocalState state, ReleaseChannel channel)
+    private static void CheckLiveChoice(LocalState state, ReleaseChannel channel, ReleaseChannel? switchFrom = null)
     {
         if (!Enum.IsDefined(channel)) throw new InvalidDataException("Unknown download channel.");
         if (state.Replication?.Pending == true || state.PendingChannel is not null || state.InProgress.Count != 0)
             throw new InvalidOperationException("Finish the saved update before choosing a download channel.");
-        if (state.InstalledChannel() is { } current && current != channel)
+        var current = state.InstalledChannel();
+        if (switchFrom is { } previous)
+        {
+            if (current != previous || previous == channel)
+                throw new InvalidOperationException("The update channel changed. Check again in Settings.");
+        }
+        else if (current is not null && current != channel)
             throw new InvalidOperationException($"This installation follows {current}. Check {current} for updates.");
     }
 
-    // An explicit choice can match the files already installed. Save only that choice.
-    internal LocalState RememberCurrentChannel(string config, LocalState reviewed, ReleaseChannel channel)
+    // When the installed pair already matches the approved release, change only the subscription.
+    internal LocalState RememberCurrentChannel(string config, LocalState reviewed, ReleaseChannel channel,
+        LiveRelease? confirmedSwitch = null)
     {
         var store = new StateStore(config);
         using var stateLock = store.AcquireLock();
         var state = store.Load();
         if (InstallerPreferences.StateKey(state) != InstallerPreferences.StateKey(reviewed))
             throw new IOException("Installation state changed. Review it again.");
-        CheckLiveChoice(state, channel);
-        if (InstallerPreferences.OwnedDestination(state) is null)
-            throw new InvalidOperationException("Choose the installed MusicBee folder first.");
+        var from = confirmedSwitch is null ? null : reviewed.InstalledChannel();
+        CheckLiveChoice(state, channel, from);
+        var root = InstallerPreferences.OwnedDestination(state)
+            ?? throw new InvalidOperationException("Choose the installed MusicBee folder first.");
         if (state.LiveChannel == channel) return state;
+        using var locks = confirmedSwitch is null ? null : AcquireDestinationLocks(
+            new[] { "hub", "shell" }.SelectMany(id =>
+            {
+                var path = FeedValidation.UnderRoot(root, SourceComponent.FileNameFor(id));
+                return new[] { path, path + ".pending" };
+            }));
+        if (confirmedSwitch is not null)
+        {
+            if (from is null || confirmedSwitch.Channel != channel)
+                throw new InvalidOperationException("Check the requested channel again.");
+            foreach (var id in new[] { "hub", "shell" })
+            {
+                var path = FeedValidation.UnderRoot(root, SourceComponent.FileNameFor(id));
+                if (File.Exists(path + ".pending") || confirmedSwitch.Compare(ReadOnlineDestination(id, path)) != BuildChange.Identical)
+                    throw new IOException("The installed Hub or Shell changed. Check the channel again.");
+            }
+            if (state.Replication is { LiveChannel: not null } recorded)
+                state.Replication = recorded with { LiveChannel = channel };
+            state.Channel = channel;
+        }
         state.LiveChannel = channel;
         store.Save(state);
         LogReplication(config, null, "Information", $"Following {channel} for online updates.");
@@ -88,12 +116,13 @@ public sealed partial class DistributionService
         return PlanReplication(config, destination, source, inventory, cast, go, folders, source.IncludesTrueDat, false, new());
     }
 
-    internal ReplicationPlan PlanComparison(string config, string destination, ThreeWaySource source, ComponentFolders folders)
+    internal ReplicationPlan PlanComparison(string config, string destination, ThreeWaySource source, ComponentFolders folders,
+        ReleaseChannel? switchFrom = null)
     {
         var files = source.Inventory.Components;
         return PlanReplication(config, destination, source, source.Inventory,
             files.Any(c => c.Id == "cast"), files.Any(c => c.Id == "go"), folders,
-            files.Any(c => SourceComponent.IsTrueDat(c.Id)), files.Any(c => c.Id == "diffycat"), null);
+            files.Any(c => SourceComponent.IsTrueDat(c.Id)), files.Any(c => c.Id == "diffycat"), null, switchFrom: switchFrom);
     }
 
     // A peer offers bytes. Only the receiver turns the selected roles into an installation manifest.
@@ -249,7 +278,7 @@ public sealed partial class DistributionService
     // when the new plan is applied. A pending file it did not save is left where it is.
     internal ReplicationPlan PlanReplication(string config, string destination, IReplicationSource source,
         SourceInventory inventory, bool cast, bool go, ComponentFolders? folders, bool trueDat, bool diffyCat,
-        Dictionary<string, string>? excluded, bool replacePending = false)
+        Dictionary<string, string>? excluded, bool replacePending = false, ReleaseChannel? switchFrom = null)
     {
         folders ??= new();
         var comparison = source as ThreeWaySource;
@@ -304,7 +333,13 @@ public sealed partial class DistributionService
         string? hubId = folder is null && live is null && comparison is null ? inventory.HubId : null;
         var fingerprint = Fingerprint(config);
         var state = new StateStore(config).Load();
-        if ((channel ?? online?.Release?.Channel) is { } selectedChannel) CheckLiveChoice(state, selectedChannel);
+        // Only an explicitly confirmed switch may use a different channel. It must
+        // carry the selected channel's verified online pair, never a local substitute.
+        if (switchFrom is not null && (comparison is null || packageSource is not null || channel is null
+            || online?.Release is not { } target || target.Channel != channel || online.IncludesTrueDat))
+            throw new VerificationException("Check the requested channel online before switching.");
+        if ((channel ?? online?.Release?.Channel) is { } selectedChannel)
+            CheckLiveChoice(state, selectedChannel, switchFrom);
         var saved = state.Replication;
         if ((comparison is not null || excluded is not null) && saved?.Pending == true && !replacePending)
             throw new InvalidOperationException("Finish the pending files before starting a new update.");
@@ -329,7 +364,7 @@ public sealed partial class DistributionService
             LiveChannel = channel, LiveTrueDat = liveTrueDat, PackageRoles = packageRoles,
             TrueDatProof = liveTrueDat ? online?.TrueDatProof : null,
             Folders = folders, TrueDat = trueDat, DiffyCat = diffyCat, HubAddress = (source as PeerSource)?.Hub.Address,
-            Kept = KeptAfter(saved?.Pending == true ? InstalledPortion(saved, state.BeforePending) : saved, chosen)
+            Kept = KeptAfter(saved?.Pending == true ? InstalledPortion(saved, state.BeforePending, state.LiveChannel) : saved, chosen)
         };
         if (excluded is not null)
         {
@@ -403,6 +438,8 @@ public sealed partial class DistributionService
                     {
                         var release = online!.Release!;
                         var change = release.Compare(installed);
+                        if (switchFrom is not null && change is not (BuildChange.Newer or BuildChange.Identical))
+                            throw new VerificationException($"Cannot switch to {release.Channel}. Check the installed {file} again.");
                         if (change == BuildChange.Older || difference == BuildChange.Older)
                             throw new VerificationException($"The installed {file} is newer than {release.Label}. No files were changed.");
                         if (change == BuildChange.Identical && difference == BuildChange.Conflict
@@ -436,7 +473,7 @@ public sealed partial class DistributionService
                         blocker = $"{file} has conflicting build metadata or bytes. Choose another build.";
                     if (difference is BuildChange.Older or BuildChange.Different)
                         warnings.Add(liveCore
-                            ? $"{file} has the same build stamp but different bytes. Install the signed copy from {live!.Release!.Label}?"
+                            ? $"{file} has the same build stamp but different bytes. Install the signed copy from {online!.Release!.Label}?"
                             : $"Replace {file} {localLabel} with {offered!.ProductVersion}?");
                     if (installed is not null && saved?.Components.Any(c => c.Id == id && c.Sha256 == installed.Sha256) != true)
                         adopting.Add(file);
@@ -728,7 +765,7 @@ public sealed partial class DistributionService
     }
 
     // Only files verified in place can enter the installation record when a transfer is set aside.
-    private ReplicationState? InstalledPortion(ReplicationState staged, ReplicationState? previous)
+    private ReplicationState? InstalledPortion(ReplicationState staged, ReplicationState? previous, ReleaseChannel? subscription)
     {
         var finished = new List<SourceComponent>();
         foreach (var file in staged.Components)
@@ -748,7 +785,9 @@ public sealed partial class DistributionService
         {
             Components = finished, Pending = false, Waiting = null,
             Folder = packageRoles is { Count: 0 } ? null : staged.Folder, PackageRoles = packageRoles,
-            LiveChannel = finished.Any(f => f.Id is "hub" or "shell") ? staged.LiveChannel : null,
+            // Discarding or replacing a pending switch must not subscribe to its target.
+            LiveChannel = staged.LiveChannel is not null && finished.Any(f => f.Id is "hub" or "shell")
+                ? subscription ?? staged.LiveChannel : null,
             LiveTrueDat = liveTrueDat, TrueDatProof = liveTrueDat ? staged.TrueDatProof : null,
             TrueDat = finished.Any(f => SourceComponent.IsTrueDat(f.Id)),
             DiffyCat = finished.Any(f => f.Id == "diffycat"),
@@ -789,9 +828,10 @@ public sealed partial class DistributionService
             var path = FeedValidation.UnderRoot(saved.FolderFor(file.Id), file.FileName);
             return new[] { path, path + ".pending" };
         }));
-        var installed = InstalledPortion(saved, state.BeforePending);
+        var installed = InstalledPortion(saved, state.BeforePending, state.LiveChannel);
         foreach (var file in saved.WaitingFiles()) RetirePending(config, saved, file);
         state.Replication = installed;
+        state.PendingSwitch = false;
         state.BeforePending = null;
         if (installed is not null) RecordCore(state, installed);
         store.Save(state);
@@ -962,6 +1002,12 @@ public sealed partial class DistributionService
             ? old.Components.Except(intent.Components).ToArray() : Array.Empty<SourceComponent>();
         var targets = work.Components.Concat(retired).Select(PathOf);
         if (partner is not null) targets = targets.Append(PathOf(partner));
+        bool switchingChannel = intent.LiveChannel is { } next && state.InstalledChannel() is { } current && current != next;
+        // An optional file can be the only remaining work. Still lock and verify
+        // both core files before committing a pending channel change.
+        var switchPair = switchingChannel ? intent.Components.Where(f => f.Id is "hub" or "shell").ToArray()
+            : Array.Empty<SourceComponent>();
+        targets = targets.Concat(switchPair.Select(PathOf));
         if (repair)
         {
             foreach (var kept in intent.Kept)
@@ -1070,7 +1116,8 @@ public sealed partial class DistributionService
             // Preserve an existing published installation's channel when its first local update takes over.
             if (state.Replication is null) state.LiveChannel ??= state.InstalledChannel();
             if (state.Replication is not { Pending: true }) state.BeforePending = state.Replication;
-            else if (plan is not null) state.BeforePending = InstalledPortion(state.Replication, state.BeforePending);
+            else if (plan is not null) state.BeforePending = InstalledPortion(state.Replication, state.BeforePending, state.LiveChannel);
+            state.PendingSwitch = switchingChannel;
             state.TargetRoots[RootId] = intent.Destination;
             StateStore.EnsureClientId(state);
             state.Replication = intent with { Pending = true };
@@ -1140,6 +1187,14 @@ public sealed partial class DistributionService
                 Log("Information", message);
                 return new(20, new { pending = true, message, waiting = staged.Waiting }, message, intent.LiveChannel ?? state.Channel);
             }
+            foreach (var file in switchPair)
+            {
+                var path = PathOf(file);
+                if (File.Exists(path + ".pending"))
+                    throw new VerificationException($"Finish the pending copy of {file.FileName} before switching channels.");
+                RequireMatch(path, file, intent);
+            }
+            state.PendingSwitch = false;
             RecordCore(state, intent);
             if (intent.LiveChannel is { } channel)
             {
