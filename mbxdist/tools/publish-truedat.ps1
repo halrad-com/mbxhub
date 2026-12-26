@@ -210,21 +210,51 @@ $files = foreach ($name in $names) {
 $localList = ConvertTo-Json -InputObject $files -Depth 4 -Compress
 $localJson = '{"schemaVersion":1,"files":' + $localList + '}'
 if ($local.SignedList -ceq $localList) { $localJson = $local.Text }
+
+# A mapped drive can take a few seconds to show a completed write. Retry only
+# the read. Never open the destination for writing again during verification.
+function Test-UploadedZip([string]$Path, $Entry, $Published, [switch]$AfterUpload) {
+    foreach ($delay in 0, 1, 2, 4, 8) {
+        if ($delay) {
+            Write-Host "Retry     $($Entry.fileName).zip verification in $delay s ($reason)"
+            Start-Sleep -Seconds $delay
+        }
+        try {
+            $there = Get-DistributionFile $Path
+            # Reuse the published ZIP even if another PC compressed the same EXE differently.
+            if ($Published -and $there -and $Published.sha256 -ceq $Entry.sha256 -and
+                $Published.size -eq $Entry.size -and $Published.zipSize -gt 0 -and
+                $Published.zipSize -le 128MB -and $there.Length -eq $Published.zipSize) {
+                $Entry.zipSize = $Published.zipSize
+                $Entry.zipSha256 = $Published.zipSha256.ToLowerInvariant()
+                return $true
+            }
+
+            if ($there -and $Entry.zipSize -gt 0 -and $there.Length -eq $Entry.zipSize) {
+                # After our own write, check the final length. On resume the writer
+                # is unknown, so verify the bytes before skipping an unlisted ZIP.
+                if ($AfterUpload) { return $true }
+                return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Entry.zipSha256
+            }
+            if (!$AfterUpload) { return $false }
+            $reason = if ($there) { "$($there.Length) of $($Entry.zipSize) bytes" } else { 'file not visible' }
+        }
+        catch [IO.IOException], [System.Management.Automation.ItemNotFoundException] {
+            $reason = $_.Exception.Message
+        }
+    }
+    throw "Could not verify $Path ($reason). The remote manifest was not changed. Rerun deploy-truedat.cmd to resume."
+}
+
 $changes = @(foreach ($entry in $files) {
     $name = $entry.fileName
     $old = $prior.Files[$name]
     $same = $old -and $old.zipSha256 -eq $entry.zipSha256 -and $old.zipSize -eq $entry.zipSize
     if ($DeployTo) {
         $path = Join-Path $target "$name.zip"
-        $there = Get-DistributionFile $path
-        # Compare the executable, so rebuilding the ZIP on another PC never
-        # forces an upload of an unchanged helper. Retain the server ZIP's digest.
-        $same = $old -and $there -and $old.sha256 -ceq $entry.sha256 -and $old.size -eq $entry.size -and
-            $old.zipSize -gt 0 -and $old.zipSize -le 128MB -and $there.Length -eq $old.zipSize
-        if ($same) {
-            $entry.zipSize = $old.zipSize
-            $entry.zipSha256 = $old.zipSha256.ToLowerInvariant()
-        }
+        $published = if ($prior.SignedList) { $old }
+        $same = Test-UploadedZip -Path $path -Entry $entry -Published $published
+        if ($same) { Write-Host "Skip      $name.zip (already uploaded)" }
     }
     if (!$same) { $entry }
 })
@@ -266,7 +296,7 @@ foreach ($entry in $changes) {
         try { $source.CopyTo($output) } finally { $output.Dispose() }
     }
     finally { $source.Dispose() }
-    if ((Get-Item -LiteralPath $path -Force).Length -ne $entry.zipSize) { throw "Incomplete upload of $name.zip." }
+    $null = Test-UploadedZip -Path $path -Entry $entry -AfterUpload
 }
 if ($prior.Text -cne $json) {
     Write-Host 'Upload    manifest.json (last)'
