@@ -137,7 +137,7 @@ public sealed partial class InstallerForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 10);
         MinimumSize = new Size(780, 400);
-        ClientSize = new Size(860, 490);
+        ClientSize = new Size(860, 510);
         var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), AutoScroll = true };
         _inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var title = new Label { Text = "MBXHub", AutoSize = true, ForeColor = Color.FromArgb(232, 163, 23), Font = new Font(Font.FontFamily, 20, FontStyle.Bold), Margin = new Padding(4, 8, 4, 8) };
@@ -197,15 +197,17 @@ public sealed partial class InstallerForm : Form
         _discard.Click += async (_, _) => await RunOperationAsync(Operation.Discard);
         _settings.Click += (_, _) => ShowSettings(!_inputs.Visible);
         footer.Controls.Add(_progress);
+        footer.Controls.Add(_preferenceError);
+        footer.Controls.Add(_restartResult);
         footer.Controls.Add(_status);
         footer.Controls.Add(_actions);
-        body.Controls.AddRange([_summary, _inputs, _copies, _locations, header]);
+        AddBootstrap(header, body, footer);
         Controls.Add(body);
         Controls.Add(footer);
         void WrapLabels()
         {
             var wrap = new Size(Math.Max(260, body.ClientSize.Width - body.Padding.Horizontal - 16), 0);
-            _locations.MaximumSize = _copies.MaximumSize = _status.MaximumSize = _installed.MaximumSize = _details.MaximumSize = _sourcePath.MaximumSize = wrap;
+            _restartResult.MaximumSize = _preferenceError.MaximumSize = _locations.MaximumSize = _copies.MaximumSize = _status.MaximumSize = _installed.MaximumSize = _details.MaximumSize = _sourcePath.MaximumSize = wrap;
         }
         body.ClientSizeChanged += (_, _) => WrapLabels();
         WrapLabels();
@@ -312,16 +314,27 @@ public sealed partial class InstallerForm : Form
                 }
                 await DiscoverDestinationAsync(CancellationToken.None);
                 if (IsDisposed) return;
-                bool ask = CanCheckOnline && await LocateMusicBeeAsync();
-                if (IsDisposed) return;
-                bool online = ask && (_options.ResumeOnline || OfferOnlineCheck());
-                // Choosing local files must not start discovery on the network.
-                if (ask && !online) _sources.SelectedItem = InstallerPresenter.Internal;
+                ShowSourceControls();
                 _loaded = _inputs.Enabled = _actions.Enabled = true;
-                if (online) await CheckOnlineAsync();
-                else await ChangeSourceAsync();
+                // Only a previously authorized installer handoff resumes an online check.
+                // Pending work takes precedence even if its original source is unavailable.
+                if (!CanCheckOnline) await ReviewAsync();
+                else if (_options.ResumeOnline && _playerFound) await CheckOnlineAsync();
+                else
+                {
+                    ResetOffer();
+                    _sourcePath.Text = _presenter.SourceFolder;
+                    _status.Text = "";
+                    ShowStep(_playerFound ? Step.Source : Step.Target);
+                    if (_advanced.Visible) ShowSettings(true);
+                }
             }
-            catch (Exception ex) { if (!IsDisposed) _status.Text = ex.Message; }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                _status.Text = ex.Message;
+                ShowStep(Step.Unavailable, "Check the saved installation and reopen MBXDist.");
+            }
         };
     }
 
@@ -340,7 +353,7 @@ public sealed partial class InstallerForm : Form
     // Size the window to what it shows, within the screen. Never shrink a window the user has resized.
     private void FitWindow()
     {
-        if (!_loaded || IsDisposed || WindowState != FormWindowState.Normal) return;
+        if (!_loaded || IsDisposed || !_advanced.Visible || WindowState != FormWindowState.Normal) return;
         PerformLayout();
         int extra;
         if (_inputs.Visible)
@@ -402,6 +415,11 @@ public sealed partial class InstallerForm : Form
                 _status.Text = error;
                 return;
             }
+            if (!_advanced.Visible && !MusicBeeDestination.IsInstallation(path))
+            {
+                _status.Text = "Choose the folder containing MusicBee.exe or its Plugins folder.";
+                return;
+            }
             if (!SameFolder(path, _presenter.Destination))
             {
                 _folders = new();
@@ -410,7 +428,8 @@ public sealed partial class InstallerForm : Form
             _presenter.SelectFolder(path);
             DisplayDestinations();
             _rescan = true;
-            await ReviewSelectionAsync();
+            if (_step is Step.Target or Step.Source) await FindPlayerAsync();
+            else await ReviewSelectionAsync();
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
@@ -426,8 +445,8 @@ public sealed partial class InstallerForm : Form
         if (token.IsCancellationRequested || IsDisposed) return;
         var plugins = _presenter.Destination;
         // A stale setup choice must not hide a portable copy started for Check again.
-        if (!_loaded && InstallerPreferences.OwnedDestination(_state) is null
-            && plugins.Length != 0 && !Directory.Exists(plugins))
+        if ((!_loaded || _step == Step.Finding && !_advanced.Visible) && InstallerPreferences.OwnedDestination(_state) is null
+            && plugins.Length != 0 && !MusicBeeDestination.IsInstallation(plugins))
         {
             plugins = "";
             _folders = new();
@@ -442,10 +461,12 @@ public sealed partial class InstallerForm : Form
         if (token.IsCancellationRequested || IsDisposed) return;
         var folders = _folders;
         bool suggested = _presenter.Destination.Length == 0 && plugins.Length != 0;
-        var disk = await Task.Run(() => MusicBeeDestination.Scan(plugins, folders, token), token);
+        var (disk, found) = await Task.Run(() => (MusicBeeDestination.Scan(plugins, folders, token),
+            MusicBeeDestination.IsInstallation(plugins)), token);
         if (token.IsCancellationRequested || IsDisposed) return;
 
         _running = running;
+        _playerFound = found;
         _disk = disk;
         _rescan = false;
         _presenter.SelectFolder(plugins);
@@ -563,7 +584,7 @@ public sealed partial class InstallerForm : Form
         _apply.Enabled = false;
     }
 
-    private async Task ReviewAsync()
+    private async Task ReviewAsync(string? completed = null)
     {
         if (!_loaded || _presenter.Busy) return;
         CancelReview();
@@ -573,10 +594,12 @@ public sealed partial class InstallerForm : Form
         {
             _apply.Visible = false;
             _locations.Text = _installed.Text;
-            _status.Text = "Choose Finish update to continue, or Review current files if the installation has changed.";
+            _status.Text = DistributionService.PendingSummary(_state.Replication!);
+            ShowStep(Step.Saved);
             return;
         }
         _apply.Visible = _sources.SelectedItem is not null;
+        ShowStep(completed is null ? Step.Checking : Step.Verifying);
         int revision = _presenter.BeginReview();
         _reviewCancellation = new CancellationTokenSource();
         var token = _reviewCancellation.Token;
@@ -616,14 +639,27 @@ public sealed partial class InstallerForm : Form
             {
                 _status.Text = plan.InstalledVersion == plan.TargetVersion ? "Installed files are verified and up to date."
                     : $"Installed v{plan.InstalledVersion} is newer than {channel} v{plan.TargetVersion}. No changes planned.";
+                ShowStep(Step.Current, $"{channel}    MBXHub {plan.TargetVersion}");
                 return;
             }
             _plan = plan;
             _apply.Text = InstallerPresenter.ActionLabel(plan.InstalledVersion, plan.TargetVersion, channel);
-            _status.Text = $"{plan.InstalledVersion ?? "Not installed"} → {plan.TargetVersion}. Nothing changes until you click {_apply.Text}.";
+            _status.Text = $"{plan.InstalledVersion ?? "Not installed"} → {plan.TargetVersion}. Review the saved installation before continuing.";
             _apply.Enabled = true;
+            ShowComparisonStep($"{channel}    MBXHub {plan.TargetVersion}", ["hub", "shell"],
+                "Transfer size unknown", false, plan.InstalledVersion is null);
         }
         catch (Exception ex) { if (!token.IsCancellationRequested) _status.Text = ex.Message; }
+        finally
+        {
+            if (!token.IsCancellationRequested && _presenter.CurrentReview(revision) && !IsDisposed)
+            {
+                if (completed is not null && !_apply.Enabled)
+                    ShowStep(Step.Finished, completed);
+                else if (_step == Step.Checking)
+                    ShowStep(Step.Incomplete, "Review the source and destination, then check again.");
+            }
+        }
     }
 
     private enum Operation { Apply, Resume, Verify, Discard, ChangeChannel }
@@ -664,7 +700,8 @@ public sealed partial class InstallerForm : Form
                 : await _service.ResumeReplicationAsync(_config, progress);
         });
 
-        return await MusicBeeRestart.FinishAsync(this, destination, pending, Finish, text => _status.Text = text);
+        return await MusicBeeRestart.FinishAsync(this, destination, pending, Finish, text => _status.Text = text,
+            (root, note) => { _reopenRoot = root; _restartNote = note; });
     }
 
     private async Task RunOperationAsync(Operation operation)
@@ -729,6 +766,15 @@ public sealed partial class InstallerForm : Form
         CancelReview();
         _inputs.Enabled = _actions.Enabled = false;
         _progress.Visible = true;
+        _restartNote = _reopenRoot = null;
+        if (operation != Operation.Apply) _installingFresh = false;
+        string? completed = null;
+        ShowStep(operation switch
+        {
+            Operation.Verify => Step.Verifying,
+            Operation.Apply or Operation.Resume => Step.Applying,
+            _ => Step.Checking
+        });
         _status.Text = operation == Operation.Verify ? "Verifying recorded files…" : "Checking files…";
         bool handedOff = false;
         bool refreshLocal = false;
@@ -740,7 +786,10 @@ public sealed partial class InstallerForm : Form
         {
             var progress = new Progress<InstallProgress>(p => { if (_presenter.Busy) _status.Text = p.Message; });
             if (operation == Operation.ChangeChannel)
+            {
                 (channelChoice, local) = await PrepareChannelChangeAsync();
+                if (local is not null) ShowStep(Step.Applying);
+            }
             if (online is not null) local = await PrepareOnlineAsync(online);
             var result = await Task.Run(() => operation switch
             {
@@ -760,9 +809,15 @@ public sealed partial class InstallerForm : Form
             }
             handedOff = result.HandedOff;
             recoveryWarning = (result.Value as DistributionService.CompletedUpdate)?.Warning;
+            if (result.ExitCode == 0 && (operation is Operation.Apply or Operation.Resume || operation == Operation.ChangeChannel && local is not null))
+            {
+                completed = published is not null ? $"MBXHub + Shell    {published.Request.Destination}"
+                    : InstalledSummary(local?.Intent ?? reviewed ?? _state.Replication!, operation == Operation.Resume);
+            }
             verified = operation == Operation.Verify && result.ExitCode == 0;
             refreshLocal = result.ExitCode == 0 && (_sources.SelectedItem is string || IsOnline || operation is Operation.Discard or Operation.ChangeChannel);
             _status.Text = result.Text;
+            ShowRestartResult();
             if (result.ExitCode == 20) _summary.Rows.Clear();
         }
         catch (Exception ex)
@@ -786,6 +841,14 @@ public sealed partial class InstallerForm : Form
             await ReadStateAsync();
             if (IsDisposed) return;
             _inputs.Enabled = _actions.Enabled = true;
+            if (PendingHeld)
+            {
+                _apply.Visible = false;
+                _locations.Text = _installed.Text;
+                if (resumeFailed) _status.Text += "\nUse Advanced to review current files or discard the saved update.";
+                ShowStep(Step.Saved);
+                return;
+            }
             // An interrupted switch may finish after the old channel's review was shown.
             // Never leave that offer armed or selectable after the subscription changes.
             if (channelChoice?.Release is { } target && _state.InstalledChannel() == target.Channel && refreshLocal)
@@ -794,7 +857,10 @@ public sealed partial class InstallerForm : Form
                 SelectOnlineSource(channelChoice);
                 await ChangeSourceAsync();
                 if (!IsDisposed && !_presenter.Busy)
+                {
                     _status.Text = $"Now following {target.Channel}. " + (recoveryWarning ?? _status.Text);
+                    if (completed is not null && !_apply.Enabled) ShowStep(Step.Finished, completed);
+                }
                 return;
             }
             var operationText = _status.Text;
@@ -812,12 +878,10 @@ public sealed partial class InstallerForm : Form
                 if (!IsDisposed && !_presenter.Busy) _status.Text = operationText;
                 return;
             }
-            if (resumeFailed && PendingHeld)
-                _status.Text += "\nChoose Review current files to compare again or discard the saved update.";
             if (pendingMessage is not null)
             {
-                if (_state.Replication?.Pending == true) _locations.Text = _installed.Text;
-                else if (published is not null) await ReviewAsync();
+                if (published is not null) await ReviewAsync();
+                else ShowStep(Step.Recovery);
                 if (!IsDisposed) _status.Text = pendingMessage;
             }
             else if (refreshLocal)
@@ -831,20 +895,29 @@ public sealed partial class InstallerForm : Form
                 // A resumed online update has no live offer in a newly opened window.
                 // Leave its result visible instead of comparing an unrelated folder.
                 if (operation == Operation.Resume && !IsOnline &&
-                    _state.Replication is { LiveChannel: not null } or { LiveTrueDat: true } or { PackageRoles: not null })
+                    (_state.Replication is { LiveChannel: not null } or { LiveTrueDat: true } or { PackageRoles: not null }
+                     || IsPeer && Selection is null))
                 {
                     CancelReview();
                     _summary.Rows.Clear();
                     _locations.Text = _installed.Text;
                     _status.Text = resumingSwitch ? $"Now following {_state.InstalledChannel()}. " + operationText : operationText;
+                    ShowStep(Step.Finished, completed);
                 }
-                else await ReviewAsync();
+                else await ReviewAsync(completed);
                 if (verified && !IsDisposed && !_presenter.Busy)
                     _status.Text = "Recorded files verified. " + _status.Text;
                 else if (recoveryWarning is not null && !IsDisposed && !_presenter.Busy)
                     _status.Text = recoveryWarning + "\n" + _status.Text;
             }
+            else if (completed is not null) ShowStep(Step.Finished, completed);
+            else if (!staleOffer) ShowStep(Step.Recovery, "Check the files again before retrying.");
         }
-        catch (Exception ex) { if (!IsDisposed) _status.Text += "\n" + ex.Message; }
+        catch (Exception ex)
+        {
+            if (IsDisposed) return;
+            _status.Text += "\n" + ex.Message;
+            ShowStep(Step.Unavailable, "Reopen MBXDist to recheck the saved installation.");
+        }
     }
 }

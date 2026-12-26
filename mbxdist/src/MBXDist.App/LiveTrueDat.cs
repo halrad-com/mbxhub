@@ -129,6 +129,7 @@ internal sealed class LiveTrueDat
     }
 
     public DateTime? ModifiedUtc(string id) => _entries.GetValueOrDefault(id)?.ModifiedUtc;
+    public int? ZipSize(string id) => _entries.GetValueOrDefault(id)?.ZipSize;
 
     public async Task StageAsync(string id, string destination, CancellationToken ct)
     {

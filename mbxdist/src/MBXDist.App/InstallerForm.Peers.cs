@@ -55,7 +55,6 @@ public sealed partial class InstallerForm
         Row(_details);
         Row(_sourcePath);
         _preferenceError.Visible = false;
-        Row(_preferenceError);
         _choices.Controls.AddRange([new Label { Text = "MBXHub + Shell", AutoSize = true, Margin = new Padding(3, 4, 14, 3) }, _cast, _go, _trueDat, _diffyCat]);
         Row(_choices);
         _components.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
@@ -80,15 +79,7 @@ public sealed partial class InstallerForm
         _components.RowHeightChanged += (_, _) => FitFiles();
         Row(_components);
         _scanAgain.Click += async (_, _) => await ScanAsync();
-        _browseSource.Click += async (_, _) =>
-        {
-            using var picker = new FolderBrowserDialog { Description = $"Source — copy from this build folder or its {(_folders.Layout ?? InstallManifest.Default).SourceFolder} subfolder",
-                UseDescriptionForTitle = true, SelectedPath = _presenter.SourceFolder, ShowNewFolderButton = false };
-            if (picker.ShowDialog(this) != DialogResult.OK) return;
-            _presenter.SelectSourceFolder(picker.SelectedPath);
-            if (IsPeer) _sources.SelectedItem = InstallerPresenter.Internal;
-            else await ReviewSelectionAsync();
-        };
+        _browseSource.Click += async (_, _) => await BrowseSourceAsync();
         _sharingOnly.CheckedChanged += async (_, _) =>
         {
             var selected = Selection;
@@ -144,9 +135,18 @@ public sealed partial class InstallerForm
         }
     }
 
-    private async Task ChangeSourceAsync()
+    private async Task BrowseSourceAsync()
     {
-        CancelScan();
+        using var picker = new FolderBrowserDialog { Description = $"Source — copy from this build folder or its {(_folders.Layout ?? InstallManifest.Default).SourceFolder} subfolder",
+            UseDescriptionForTitle = true, SelectedPath = _presenter.SourceFolder, ShowNewFolderButton = false };
+        if (picker.ShowDialog(this) != DialogResult.OK) return;
+        _presenter.SelectSourceFolder(picker.SelectedPath);
+        if (IsPeer) _sources.SelectedItem = InstallerPresenter.Internal;
+        else await ReviewSelectionAsync();
+    }
+
+    private void ShowSourceControls()
+    {
         bool local = _sources.SelectedItem is string;
         _available.Visible = _sources.SelectedItem is ReleaseChannel || IsOnline;
         _review.Text = PendingHeld ? "&Review current files" : IsOnline ? "Use &local files" : "&Refresh";
@@ -166,7 +166,13 @@ public sealed partial class InstallerForm
         if (_sources.SelectedItem is null) ShowSettings(true);
         if (IsPeer && !_hubs.IsHandleCreated) _ = _hubs.Handle;
         if (_inputs.Visible) ShowLibraryPicker();
-        if (IsPeer) await ScanAsync();
+    }
+
+    private async Task ChangeSourceAsync()
+    {
+        CancelScan();
+        ShowSourceControls();
+        if (IsPeer && !PendingHeld) await ScanAsync();
         else await ReviewAsync();
     }
 
@@ -190,6 +196,7 @@ public sealed partial class InstallerForm
         _validated.Clear();
         DrawHubs(null);
         ResetOffer();
+        ShowStep(Step.Checking);
         _status.Text = "Listening for MBXHub advertisements…";
         var progress = new Progress<DiscoveredHub>(hub =>
         {
@@ -208,7 +215,11 @@ public sealed partial class InstallerForm
         }
         catch (Exception ex)
         {
-            if (!token.IsCancellationRequested) _status.Text = $"{ex.Message} Scan again or browse for a folder.";
+            if (!token.IsCancellationRequested)
+            {
+                _status.Text = $"{ex.Message} Scan again or browse for a folder.";
+                ShowStep(Step.Incomplete, "Could not find a sharing Hub.");
+            }
             return;
         }
         finally
@@ -573,7 +584,7 @@ public sealed partial class InstallerForm
                 return (File: file, Installed: target is { Exists: true } ? target.LastWriteTime : (DateTime?)null);
             }).ToArray(), token) : [];
         if (token.IsCancellationRequested || !_presenter.CurrentReview(revision)) return;
-        var omitted = ShowComparison(inventory, plan, excluded);
+        var omissions = ShowComparison(inventory, plan, excluded);
         ShowOthers(others);
         var changes = plan.Items.Where(item => item.Selected && item.Action != "Up to date").ToArray();
         var uncertain = changes.Any(item => item.Action.StartsWith("Downgrade", StringComparison.Ordinal)
@@ -586,14 +597,19 @@ public sealed partial class InstallerForm
         _apply.Enabled = _presenter.AcceptReview(revision, ready, blocked);
         if (_apply.Enabled) _replication = plan;
         _status.Text = blocked ?? (replacing && ready
-            ? "Click Update to replace the saved update with this comparison. To finish the saved update instead, click Finish update."
-            : !ready
-            ? omitted ? "No updates to apply. Check the results above."
-                : IsPeer ? "Up to date with this Hub." : "Up to date with this folder. Choose Check online to compare with the latest release."
-            : changes.Any(item => item.Action.EndsWith("(locked)", StringComparison.Ordinal))
-                ? "Click Update. You’ll be asked before MusicBee and its Shell close."
-                : omitted ? "Only the available changes will be applied. Other files will stay as they are."
-                : direct ? "Updates available." : "Review the changes before installing.");
+            ? "Update replaces the saved work. To finish the saved update instead, choose Finish update in Advanced."
+            : omissions.Count > 0 ? "Left unchanged    " + string.Join("  ·  ", omissions)
+            : !ready ? IsPeer ? "Up to date with this Hub." : "Up to date with this folder."
+            : direct ? "Updates available." : "You’ll review the file details before installation.");
+        var ids = changes.Select(item => item.Id).Distinct().ToArray();
+        var files = inventory.Components.Where(file => ids.Contains(file.Id)).ToArray();
+        long? bytes = files.Length == ids.Length ? files.Sum(file => file.Size) : null;
+        string from = source is FolderSource build ? $"Local files    {build.Root}" : $"Peer    {name}";
+        if (inventory.Components.FirstOrDefault(file => file.Id == "hub") is { } available)
+            from += $"\nMBXHub    {BuildLabel(available.ProductVersion)}";
+        ShowComparisonStep(from, ids, Transfer(bytes, IsPeer ? "Receive" : "Copy"),
+            blocked is not null || omissions.Count > 0, ids.Contains("hub") && !InstalledHere("hub"),
+            changes.Any(item => item.Action.EndsWith("(locked)", StringComparison.Ordinal)));
         FitWindow();
     }
 
@@ -669,10 +685,10 @@ public sealed partial class InstallerForm
         : result is "Update available" or "Ready to install" ? Shade(Color.RoyalBlue, Color.LightSkyBlue)
         : Shade(Color.SaddleBrown, Color.SandyBrown);
 
-    private bool ShowComparison(SourceInventory inventory, ReplicationPlan plan, Dictionary<string, string> excluded)
+    private List<string> ShowComparison(SourceInventory inventory, ReplicationPlan plan, Dictionary<string, string> excluded)
     {
         _summary.Rows.Clear();
-        bool omitted = false;
+        var omissions = new List<string>();
         var parts = new List<(string Parent, string Result)>();
         // The package comes first. Every parent comes before its parts.
         var ids = (IsPeer ? SourceComponent.Ids : SourceComponent.FolderIds)
@@ -703,11 +719,12 @@ public sealed partial class InstallerForm
             if (!requested) continue;
 
             string result;
-            if (excluded.TryGetValue(id, out var reason)) { result = reason; omitted |= reason != "Up to date"; }
-            else if (offered is null) { result = "Not in this build"; omitted = true; }
+            if (excluded.TryGetValue(id, out var reason)) result = reason;
+            else if (offered is null) result = "Not in this build";
             else result = InstallerPresenter.ResultFor(entries);
 
             string label = _listing.DisplayName(id);
+            if ((reason is not null || offered is null) && result != "Up to date") omissions.Add($"{label} — {result}");
             // The helpers carry no version. Show only their dates.
             string Dated(string version, DateTime? date)
             {
@@ -750,7 +767,7 @@ public sealed partial class InstallerForm
             ShowParts(group.Key, _opened.Contains(group.Key) || different.Length > 0);
         }
         _summary.ClearSelection();
-        return omitted;
+        return omissions;
     }
 
     // Finishing a pending record shows the same review without the hint that points back to Finish update.

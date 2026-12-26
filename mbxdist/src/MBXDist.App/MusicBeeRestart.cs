@@ -9,7 +9,8 @@ namespace MBXDist.App;
 internal static class MusicBeeRestart
 {
     internal static async Task<DistributionResult> FinishAsync(Form owner, string destination,
-        DistributionResult pending, Func<Task<DistributionResult>> finish, Action<string> status)
+        DistributionResult pending, Func<Task<DistributionResult>> finish, Action<string> status,
+        Action<string?, string> restartResult)
     {
         var plugins = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
         if (!string.Equals(Path.GetFileName(plugins), "Plugins", StringComparison.OrdinalIgnoreCase)
@@ -57,28 +58,41 @@ internal static class MusicBeeRestart
 
         status("Finishing the update and verifying files…");
         var result = await finish();
-        if (result.ExitCode != 0 || result.HandedOff || !reopen) return result;
+        if (result.ExitCode != 0 || result.HandedOff) return result;
+        if (!reopen)
+        {
+            restartResult(null, "The Shell closed. MusicBee was left closed.");
+            return result;
+        }
 
-        // Only restart the original MusicBee host. Its own settings control Shell startup.
+        status("Restarting MusicBee…");
+        var error = TryReopen(root);
+        restartResult(error is null ? null : root, error ?? "MusicBee restarted.");
+        return result;
+    }
+
+    // A retry can only launch the original host. Never run the placement a second time.
+    internal static string? TryReopen(string root)
+    {
         try
         {
+            var playerPath = FeedValidation.UnderRoot(root, "MusicBee.exe");
             using var existing = Find(playerPath);
-            if (existing is not null) return result;
-            status("Restarting MusicBee…");
+            if (existing is not null) return null;
             using var started = Process.Start(new ProcessStartInfo
             {
-                FileName = FeedValidation.UnderRoot(root, "MusicBee.exe"),
+                FileName = playerPath,
                 WorkingDirectory = root,
                 UseShellExecute = false
             }) ?? throw new InvalidOperationException("Windows did not start MusicBee.");
             Trace.TraceInformation("Restarted MusicBee at {0} (PID {1}).", playerPath, started.Id);
+            return null;
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
             Trace.TraceWarning("MusicBee restart failed. {0}", ex.Message);
-            throw new InvalidOperationException($"Update finished. Open MusicBee manually. {ex.Message}", ex);
+            return $"MusicBee could not reopen. {ex.Message}";
         }
-        return result;
     }
 
     private static Process? Find(string path)

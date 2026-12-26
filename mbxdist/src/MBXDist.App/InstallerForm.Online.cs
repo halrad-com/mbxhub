@@ -102,57 +102,18 @@ public sealed partial class InstallerForm
             : Tools is not null ? "Package + TrueDat" : "Package (offline)";
     }
 
-    private async Task<bool> LocateMusicBeeAsync()
+    private void DownloadMusicBee()
     {
-        while (!IsDisposed)
+        try
         {
-            var plugins = _presenter.Destination;
-            if (await Task.Run(() => MusicBeeDestination.IsInstallation(plugins))) return !IsDisposed;
-            if (IsDisposed) return false;
-            if (_running.Length > 0)
-            {
-                ShowSettings(true);
-                _status.Text = "Choose the running copy of MusicBee under Install to.";
-                return false;
-            }
-
-            const string retry = "Check again", browse = "Choose folder", download = "Download MusicBee";
-            var answer = InstallerDialog.Choose(this, "MBXDist couldn't find MusicBee",
-                "Start the copy of MusicBee you want to use, then choose Check again. " +
-                "You can also choose its folder or open the MusicBee download page in your browser.",
-                retry, retry, browse, download);
-            if (answer == download)
-            {
-                try
-                {
-                    Trace.TraceInformation("Opening the MusicBee download page at the user's request.");
-                    Process.Start(new ProcessStartInfo("https://getmusicbee.com/downloads/") { UseShellExecute = true });
-                }
-                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
-                {
-                    Trace.TraceWarning("Could not open the MusicBee download page. {0}", ex.Message);
-                    InstallerDialog.Inform(this, "Download MusicBee", "Open https://getmusicbee.com/downloads/ in your browser.");
-                }
-                continue;
-            }
-            if (answer == browse)
-            {
-                await BrowseMusicBeeAsync();
-                if (IsDisposed || !_rescan) return false;
-            }
-            else if (answer != retry) return false;
-            await DiscoverDestinationAsync(CancellationToken.None);
+            Trace.TraceInformation("Opening the MusicBee download page at the user's request.");
+            Process.Start(new ProcessStartInfo("https://getmusicbee.com/downloads/") { UseShellExecute = true });
         }
-        return false;
-    }
-
-    private bool OfferOnlineCheck()
-    {
-        var channel = _state.InstalledChannel() ?? _options.Channel;
-        return InstallerDialog.Confirm(this, "Check for updates online?",
-            "Check MBXDist for its own update, then compare the package and installed files with " +
-            (channel is { } current ? $"{current} and TrueDat online." : "MBXHub and TrueDat online.") +
-            " Nothing will be installed without your approval.", "Check online", "Use local files");
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Trace.TraceWarning("Could not open the MusicBee download page. {0}", ex.Message);
+            InstallerDialog.Inform(this, "Download MusicBee", "Open https://getmusicbee.com/downloads/ in your browser.");
+        }
     }
 
     private LiveRelease? ChooseOnlineRelease(IReadOnlyDictionary<ReleaseChannel, LiveRelease> releases)
@@ -186,16 +147,16 @@ public sealed partial class InstallerForm
     private async Task CheckOnlineAsync()
     {
         if (!CanCheckOnline || _presenter.Busy || !_loaded) return;
-        bool wasPeer = IsPeer;
         CancelScan();
         CancelReview();
+        _rescan = true;
+        ShowStep(Step.Checking);
         _inputs.Enabled = _actions.Enabled = false;
         _progress.Visible = true;
         _status.Text = "Checking MBXHub and TrueDat…";
         _reviewCancellation = new CancellationTokenSource();
         var token = _reviewCancellation.Token;
         OnlineChoice? choice = null;
-        string? failure = null;
         try
         {
             // A publishing outage on either site must not hide the other site's updates.
@@ -218,17 +179,15 @@ public sealed partial class InstallerForm
                 }
                 catch (InvalidDataException ex) { hubError = ex.Message; }
             }
-            if (release is not null || tools is not null ||
-                hubError is not null && !wasPeer && (_state.InstalledChannel() ?? _options.Channel) is not null)
+            if (release is not null || tools is not null || hubError is not null)
                 choice = new OnlineChoice(release, channels?.Values.FirstOrDefault(r => r.Channel != release?.Channel),
                     tools, hubError, toolsError);
-            else if (hubError is not null) failure = hubError + "\n" + toolsError;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
             Trace.TraceWarning("Online check failed. {0}", ex.Message);
-            failure = $"Could not check online. {ex.Message}";
+            choice = new OnlineChoice(null, null, null, $"Could not check online. {ex.Message}", null);
         }
         finally
         {
@@ -240,23 +199,21 @@ public sealed partial class InstallerForm
         }
         if (IsDisposed || token.IsCancellationRequested) return;
 
-        SelectOnlineSource(choice, failure is not null && wasPeer);
+        // A failed lookup is still an online comparison. Never start peer discovery as a fallback.
+        SelectOnlineSource(choice);
         await ChangeSourceAsync();
-        if (!IsDisposed && !_presenter.Busy && !IsOnline)
-        {
-            if (failure is not null) _status.Text = failure + "\n" + _status.Text;
-            if (_installerUpdateNote is not null) _status.Text += "\n" + _installerUpdateNote;
-        }
+        if (!IsDisposed && !_presenter.Busy && !IsOnline && _installerUpdateNote is not null)
+            _status.Text += "\n" + _installerUpdateNote;
     }
 
-    private void SelectOnlineSource(OnlineChoice? choice, bool keepPeer = false)
+    private void SelectOnlineSource(OnlineChoice? choice)
     {
         _selectingSource = true;
         try
         {
             foreach (var old in _sources.Items.OfType<OnlineChoice>().ToArray()) _sources.Items.Remove(old);
             if (choice is null)
-                _sources.SelectedItem = keepPeer ? InstallerPresenter.Peer : InstallerPresenter.Internal;
+                _sources.SelectedItem = InstallerPresenter.Internal;
             else
             {
                 _sources.Items.Add(choice);
@@ -451,6 +408,9 @@ public sealed partial class InstallerForm
             Row(id, release?.Label ?? "Unavailable", action);
         }
         if (!readable) notes.Add("The Hub and Shell must be updated together. Check the installed files.");
+        else if (!download && !useBundle && onlineOrder.Any(order =>
+            order is BuildChange.Different or BuildChange.Conflict or BuildChange.Absent or BuildChange.Newer))
+            notes.Add("Could not confirm a matching update for both Hub and Shell.");
         if (pair.Length != 0 && !paired) notes.Add("The package does not have a matching Hub and Shell pair.");
         if (otherChannel && pair.Length > 0)
             notes.Add(unconfirmed ? "Could not confirm the Hub channel. Choose Use local files to review the package separately."
@@ -460,6 +420,7 @@ public sealed partial class InstallerForm
         foreach (var id in optional)
         {
             var local = disk[id];
+            if (local.Problem is not null) notes.Add(local.Problem);
             var packaged = otherChannel ? null : InPackage(id);
             var web = release?.Companion(id);
             var (action, pick) = OnlineReview.CompareCompanion(local, packaged, package?.ModifiedUtc(id),
@@ -474,6 +435,7 @@ public sealed partial class InstallerForm
             }
 
             if (pick is not null) changes.Add(pick);
+            if (action == "Conflicting build") notes.Add($"Could not confirm the {layout.DisplayName(id)} build.");
             if (action == "Hash mismatch")
                 notes.Add($"{layout.DisplayName(id)} has the published version but different bytes. Kept the installed file.");
             Row(id, Describe(web, null, release is null ? "Unavailable" : "Not in channel"), action);
@@ -484,6 +446,9 @@ public sealed partial class InstallerForm
             var local = disk[id];
             var web = choice.Tools?.Components.SingleOrDefault(f => f.Id == id);
             var modified = choice.Tools?.ModifiedUtc(id);
+            if (local.Problem is not null) notes.Add(local.Problem);
+            else if (web is null && InPackage(id) is null && (id == "diffycat" || choice.ToolsError is null))
+                notes.Add(package?.Unavailable.GetValueOrDefault(id) ?? $"No source file for {layout.DisplayName(id)}.");
             var pick = local.Problem is not null ? null : ThreeWaySource.Choose(local.File, local.Modified,
                 InPackage(id), package?.ModifiedUtc(id), web, modified);
             if (pick is { Packaged: false })
@@ -496,6 +461,11 @@ public sealed partial class InstallerForm
                 }
             }
             if (pick is not null) changes.Add(pick);
+            else if (local.Problem is null && (BuildComparison.Compare(local.File, web, local.Modified, modified)
+                    is BuildChange.Conflict or BuildChange.Different ||
+                BuildComparison.Compare(local.File, InPackage(id), local.Modified, package?.ModifiedUtc(id))
+                    is BuildChange.Conflict or BuildChange.Different))
+                notes.Add($"Could not confirm a newer {layout.DisplayName(id)} build. Kept the installed file.");
             Row(id, Describe(web, modified, "—"), pick is null ? CurrentResult(id, web)
                 : pick.Packaged ? "Copy from package" : "Download");
         }
@@ -512,6 +482,7 @@ public sealed partial class InstallerForm
         _summary.ClearSelection();
         FitWindow();
 
+        bool incomplete = notes.Count > 0;
         if ((download || changes.Count > 0) && _presenter.AcceptReview(revision, true))
         {
             _onlineReview = new OnlineReview(release, download, choice.Tools, package, bundled, changes,
@@ -520,11 +491,12 @@ public sealed partial class InstallerForm
             bool fresh = (download || useBundle) && disk["hub"].File is null;
             _apply.Text = fresh ? "&Install" : "&Update";
             _apply.Enabled = true;
-            notes.Insert(0, $"Click {_apply.Text.TrimStart('&')} to apply the changes shown.");
+            if (incomplete) notes.Insert(0, "Only the changes shown will be applied.");
         }
         else if (notes.Count == 0) notes.Add("No newer files to install.");
         if (_installerUpdateNote is not null) notes.Add(_installerUpdateNote);
-        _status.Text = string.Join("\n", notes);
+        _status.Text = string.Join("\n", notes.Distinct());
+        ShowOnlineStep(choice, package, incomplete);
     }
 
     private async Task<ReplicationPlan> PrepareOnlineAsync(OnlineReview review, ReleaseChannel? switchFrom = null)
