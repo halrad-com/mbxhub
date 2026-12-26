@@ -1,54 +1,75 @@
 # MBXDist Release Playbook
 
-This is an unreleased tool. Publishing stages immutable package bytes; promotion prepares the client carrying the recommendation. Neither action authorizes signing, committing, or pushing automatically.
+This is an unreleased tool. Start signing and publication manually.
 
-The trust pin in `src/MBXDist.App/AppInfo.cs` is a **SHA-256 certificate hash**:
+## Publish Hub and TrueDat updates
+
+**Already promoted Hub and signed TrueDat?** Stay in `mbxhub\mbxdist`. Connect the HALRAD LLC token. Run the command for each product that changed. Both read the project outputs directly. You can reuse the current MBXDist installer.
+
+| Product | Command | What it publishes |
+| --- | --- | --- |
+| Hub, Shell, Cast and Go | `..\..\MBX\restfulbee\deploy\deploywww.cmd` | The promoted Hub bundle, [channels.json](https://mbxhub.com/downloads/channels.json) and **all pending site changes** for mbxhub.com, mbxcast.com and halrad.com/mbxhub. |
+| TrueDat and helpers | [`.\deploy-truedat.cmd`](deploy-truedat.cmd) | Changed ZIPs from the sibling `truedat\dist\truedat` build, then the signed [manifest.json](https://halrad.com/truedat/dist/manifest.json). Unchanged helpers stay on the server. |
+
+Use `-Status` on either command to preview changes. Both use the mapped web drive `Z:\`.
+
+- **Hub** — Review pending site changes and deletions first. The site script can upload the channel list before the ZIP. Check that all three printed exit codes are zero, then verify the promoted `bundle.url` in the live channel list.
+- **TrueDat** — Approve signing if the file list changed. The destination defaults to `Z:\halrad.com\truedat\dist`.
+
+In MBXDist, click **Check online** and confirm both versions in the **Online** column. The [all-in-one download](#replace-the-all-in-one-download) and [installer update](#deploy-mbxdist-to-mbxhubcom) are separate.
+
+## Installer version and build order
+
+Change [AppInfo.Version](src/MBXDist.App/AppInfo.cs#L7) only for a new installer, for example from `0.2.0` to `0.2.1`. The build stamps this version into `mbxdist.exe`. The installer deploy script uses it for the download folder and `latest.txt`.
+
+### Build and sign the all-in-one EXE
+
+Build the components in any order. Keep the HALRAD LLC token connected, approve signing when prompted and stop on any failure. Package last.
+
+| Working folder | Steps |
+| --- | --- |
+| `MBX\restfulbee` | Run `_build-all.cmd`, `_casign.cmd` and `_create-bundle.cmd` in order. |
+| `truedat` | Run `build-truedat.cmd`, then `dist\sign.cmd`. Run `dist\sign-essentia.cmd` only for a new extractor build. |
+| `mbxhub\mbxdist` | Reuse the signed installer, or run `build-mbxdist.cmd` and `sign.cmd` to sign the **inner** `bin\publish\mbxdist.exe`. |
+
+1. Run [publish.cmd](publish.cmd) in `mbxhub\mbxdist`. It stages the signed installer, [package.cmd](packaging/package.cmd), [MBXDIST.lst](packaging/MBXDIST.lst) and [MBXDIST.sfx.txt](packaging/MBXDIST.sfx.txt) in `S:\YYMM`. Set `MBXDIST_STAGE_ROOT` to change the parent folder. Rerun after a month change or a template edit.
+2. Refresh the three folders beside the installer from `MBX\restfulbee\publish`, `truedat\dist\truedat` and `truedat\dist\diffycat`. WinRAR includes everything in those folders.
+3. Run **`package.cmd` once in the monthly folder**. It builds the **outer** EXE locally, signs it with SHA-256, gets a Sectigo timestamp and verifies the signature. It checks the staged copy's SHA-256 before giving it the final name. Look for `Created` and save the printed hash.
+
+The filename uses the local packaging month and the product version of `publish\mb_MBXHub.dll` before `+`.
+
+| Packaging date | Staged Hub release | Example output |
+| --- | --- | --- |
+| December 2026 | `0.5.5.5-EV5.1` | `S:\2612\MBXDIST_2612_0.5.5.5-EV5.1.exe` |
+| January 2027 | `0.5.5.5-EV6` | `S:\2701\MBXDIST_2701_0.5.5.5-EV6.exe` |
+
+**If packaging stops**, check WinRAR, the Visual Studio 2022 Enterprise signing tools and the token. The script waits up to 15 seconds for file locks. Close the program holding the file before retrying. Move or rename an existing output before reusing its name.
+
+For an independent check, run these commands from the staging folder in a Developer Command Prompt. Expect HALRAD LLC, a timestamp, zero errors and zero warnings. Compare the hash with the one printed by `package.cmd`.
+
+```cmd
+signtool.exe verify /pa /v /tw "MBXDIST_2612_0.5.5.5-EV5.1.exe"
+certutil -hashfile "MBXDIST_2612_0.5.5.5-EV5.1.exe" SHA256
+```
+
+The [AppInfo.cs](src/MBXDist.App/AppInfo.cs) trust pin uses the HALRAD LLC certificate's **SHA-256** hash. Some tools display a SHA-1 thumbprint instead.
 
 ```text
 C934BA3E5CF720F591E93591A04FE727A303D64EF2F60E1D21A24114744C266E
 ```
 
-Do not substitute the SHA-1 thumbprint printed by some certificate tools. The configured certificate is the HALRAD LLC hardware-token code-signing certificate. This file records configuration, not a fresh certificate-validity check.
+### Replace the all-in-one download
 
-## Installer version and build order
+Upload the signed EXE to `Z:\mbxhub.com\preview\`. When the name changes, run `.\_promote-build.cmd -AllInOne MBXDIST_2612_0.5.5.5-EV5.1.exe -Apply` in `MBX\restfulbee` with the actual filename. [Deploy the site](#publish-hub-and-truedat-updates) to publish the updated `downloads\.htaccess`, then check the [all-in-one link](https://mbxhub.com/downloads/all-in-one).
 
-**Change the version only when releasing a new MBXDist installer.** Before building, edit `AppInfo.Version` in [src/MBXDist.App/AppInfo.cs, line 7](src/MBXDist.App/AppInfo.cs#L7). For example, change `public const string Version = "0.2.0";` to `public const string Version = "0.2.1";`. The build stamps that version into the EXE. The deploy script uses it for the download folder and `latest.txt`.
+### Fix forward in Preview
 
-Hub, TrueDat and MBXDist build independently. You can build MBXDist first or last, and you can reuse the signed installer when only Hub or TrueDat changes. For a full all-in-one release, use this order.
-
-| Step | Project or folder | What to run |
-| --- | --- | --- |
-| 1 | RestfulBee (Hub, Shell, Cast and Go) | Run `_build-all.cmd`, then `_casign.cmd`, then `_create-bundle.cmd`. |
-| 2 | TrueDat | Run `build-truedat.cmd`, then sign `dist\truedat\truedat.exe`. |
-| 3 | MBXDist | Run `build-mbxdist.cmd`, then `sign.cmd`, then `publish.cmd` to stage the signed installer and packaging files. |
-| 4 | All-in-one package | Stage the final `publish`, `truedat` and `diffycat` folders beside the installer. Run `package.cmd` in that staging folder. |
-
-**Stage the installer.** [publish.cmd](publish.cmd) creates the current month's folder under `S:\` and copies these four files into it. Set `MBXDIST_STAGE_ROOT` to a different drive or share to change the parent folder.
-
-- `bin\publish\mbxdist.exe`
-- [packaging/package.cmd](packaging/package.cmd)
-- [packaging/MBXDIST.lst](packaging/MBXDIST.lst)
-- [packaging/MBXDIST.sfx.txt](packaging/MBXDIST.sfx.txt)
-
-Edit the packaging files in the repo. Each run of `publish.cmd` refreshes the four staged copies. When the month changes, run `publish.cmd` again even if you are reusing the same signed installer.
-
-**Package last** so the archive includes the final signed files. The staged `package.cmd` reads its inputs and writes the self-extracting EXE in its own folder. Its filename, title and opening text use `MBXDIST_YYMM_<Hub version>`. The local packaging date supplies `YYMM`. The script reads the product version from `publish\mb_MBXHub.dll` and drops the build metadata starting at `+`.
-
-| Packaging date | Staged Hub release | Example output |
-| --- | --- | --- |
-| December 2026 | `0.5.5.5-EV5` | `S:\2612\MBXDIST_2612_0.5.5.5-EV5.exe` |
-| January 2027 | `0.5.5.5-EV6` | `S:\2701\MBXDIST_2701_0.5.5.5-EV6.exe` |
-
-The month records when you packaged the files. The version identifies the Hub release inside. If the output already exists, move or rename it before packaging again.
-
-**Fix forward.** Leave the published Stable build unchanged. Suppose someone reports a problem on Stable `0.5.5.4-EV9.2`. Repeat their steps on the current Preview, for example `0.5.5.5-EV5`. **Does it work in Preview?**
+Leave the published Stable build unchanged. Suppose someone reports a problem on Stable `0.5.5.4-EV9.2`. Repeat their steps on the current Preview, for example `0.5.5.5-EV5`. **Does it work in Preview?**
 
 - **Yes.** Tell them which Preview build works and [how to switch channels](#switch-between-stable-and-preview). No new build is needed for this issue.
 - **No.** Describe the steps, what you expected and what happened. Fix the problem in the next Preview build, for example `0.5.5.5-EV6`. Repeat the same steps to verify the fix, then share the working version.
 
 A newer build becomes Stable only when you decide it has proven stable.
-
-To publish installer updates online, follow [Deploy MBXDist to mbxhub.com](#deploy-mbxdist-to-mbxhubcom).
 
 ## Build the internal client
 
@@ -64,7 +85,7 @@ The build produces an unsigned, single-file Windows x64 client at `bin\publish\m
 
 ## Deploy MBXDist to mbxhub.com
 
-For a new installer release, [set the installer version](#installer-version-and-build-order) before building. Keep the signing token available for `sign.cmd`. Run each command from the MBXDist folder and stop if a step fails.
+For a new installer release, [set the installer version](#installer-version-and-build-order) before building. Run the commands from `mbxhub\mbxdist` and stop if any step fails. **If you already built and signed the installer for the all-in-one package, start at `deploy-mbxdist.cmd -Status`** to publish those same signed bytes.
 
 ```cmd
 .\build-mbxdist.cmd
@@ -82,15 +103,7 @@ For version `0.2.0`, [deploy-mbxdist.cmd](deploy-mbxdist.cmd) publishes these fi
 
 **Retry an interrupted deployment** by running `deploy-mbxdist.cmd` again with the same signed file. It skips a matching EXE and can finish the marker update. It refuses to replace different bytes at the same version or move the marker back to an older version. If you rebuild or sign again after publishing, use a higher installer version.
 
-**First rollout.** Put this signed EXE in the all-in-one ZIP. Copies built with the old GitHub address still look there. Users of those copies need the new installer once. After that, **Check online** offers a newer installer when available and can continue with the current version.
-
-| What changed | How to publish |
-| --- | --- |
-| Hub Stable or Preview | Use the existing RestfulBee promotion and site deployment workflow. Publish the versioned Hub ZIPs before [channels.json](https://mbxhub.com/downloads/channels.json). Cast and Go travel in the Hub bundle when included. |
-| TrueDat or a helper | Sign TrueDat, preview with `deploy-truedat.cmd -Status`, then run `deploy-truedat.cmd`. It uploads changed ZIPs to `Z:\halrad.com\truedat\dist` and publishes the signed [file list](https://halrad.com/truedat/dist/manifest.json) last. |
-| All-in-one download | Upload the self-extracting EXE or ZIP to `/preview/`. If its name changes, run `_promote-build.cmd -AllInOne <filename> -Apply` in RestfulBee and deploy the updated `downloads/.htaccess` for the [offline download](https://mbxhub.com/downloads/all-in-one). |
-
-Hub and TrueDat releases can be published independently of MBXDist.
+**First rollout.** Include the signed `mbxdist.exe` in the [all-in-one EXE](#build-and-sign-the-all-in-one-exe). Copies built with the old GitHub address still look there. Users of those copies need the new installer once. After that, **Check online** offers a newer installer when available and can continue with the current version.
 
 ## Update an installation
 
