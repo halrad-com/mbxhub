@@ -34,7 +34,7 @@ Build the components in any order. Keep the HALRAD LLC token connected, approve 
 
 1. Run [publish.cmd](publish.cmd) in `mbxhub\mbxdist`. It stages the signed installer, [package.cmd](packaging/package.cmd), [MBXDIST.lst](packaging/MBXDIST.lst) and [MBXDIST.sfx.txt](packaging/MBXDIST.sfx.txt) in `S:\YYMM`. Set `MBXDIST_STAGE_ROOT` to change the parent folder. Rerun after a month change or a template edit.
 2. Refresh the three folders beside the installer from `MBX\restfulbee\publish`, `truedat\dist\truedat` and `truedat\dist\diffycat`. WinRAR includes everything in those folders.
-3. Run **`package.cmd` once in the monthly folder**. It builds the **outer** EXE locally, signs it with SHA-256, gets a Sectigo timestamp and verifies the signature. It checks the staged copy's SHA-256 before giving it the final name. Look for `Created` and save the printed hash.
+3. Run **`package.cmd` once in the monthly folder**. It builds the **outer** EXE locally, signs it with SHA-256, gets a Sectigo timestamp and verifies the signature. It checks the staged copy's SHA-256 before giving it the final name. It then builds a ZIP of the same name from the installer and the three folders. Look for `Created` twice and save both printed hashes.
 
 The filename uses the local packaging month and the product version of `publish\mb_MBXHub.dll` before `+`.
 
@@ -43,7 +43,7 @@ The filename uses the local packaging month and the product version of `publish\
 | December 2026 | `0.5.5.5-EV5.1` | `S:\2612\MBXDIST_2612_0.5.5.5-EV5.1.exe` |
 | January 2027 | `0.5.5.5-EV6` | `S:\2701\MBXDIST_2701_0.5.5.5-EV6.exe` |
 
-**If packaging stops**, check WinRAR, the Visual Studio 2022 Enterprise signing tools and the token. The script waits up to 15 seconds for file locks. Close the program holding the file before retrying. Move or rename an existing output before reusing its name.
+**If packaging stops**, check WinRAR, the Visual Studio 2022 Enterprise signing tools and the token. The script waits up to 15 seconds for file locks. Close the program holding the file before retrying. When only the EXE or only the ZIP exists, `package.cmd` keeps it and builds the other. Move or rename both to build both again.
 
 For an independent check, run these commands from the staging folder in a Developer Command Prompt. Expect HALRAD LLC, a timestamp, zero errors and zero warnings. Compare the hash with the one printed by `package.cmd`.
 
@@ -60,7 +60,7 @@ C934BA3E5CF720F591E93591A04FE727A303D64EF2F60E1D21A24114744C266E
 
 ### Replace the all-in-one download
 
-Upload the signed EXE to `Z:\mbxhub.com\preview\`. When the name changes, run `.\_promote-build.cmd -AllInOne MBXDIST_2612_0.5.5.5-EV5.1.exe -Apply` in `MBX\restfulbee` with the actual filename. [Deploy the site](#publish-hub-and-truedat-updates) to publish the updated `downloads\.htaccess`, then check the [all-in-one link](https://mbxhub.com/downloads/all-in-one).
+Upload the signed EXE and the ZIP to `Z:\mbxhub.com\downloads\preview\`. When the name changes, run `.\_promote-build.cmd -AllInOne MBXDIST_2612_0.5.5.5-EV5.1.exe -Apply` in `MBX\restfulbee` with the actual filename. [Deploy the site](#publish-hub-and-truedat-updates) to publish the updated `downloads\.htaccess`, then check the [all-in-one link](https://mbxhub.com/downloads/all-in-one).
 
 ### Fix forward in Preview
 
