@@ -2,11 +2,19 @@
 setlocal EnableExtensions DisableDelayedExpansion
 rem Use this folder for inputs and output. Name the package for the local month and staged Hub build.
 
+rem Use the same SignTool environment and hardware token as sign.cmd.
+call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" >nul || (
+  echo Cannot load the Visual Studio tools for signing.
+  pause
+  exit /b 1
+)
+
 pushd "%~dp0" || exit /b 1
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command ^
   "$ErrorActionPreference = 'Stop';" ^
   "$rar = Join-Path $env:ProgramFiles 'WinRAR\Rar.exe';" ^
   "if (!(Test-Path -LiteralPath $rar -PathType Leaf)) { throw 'WinRAR is required.' };" ^
+  "$signTool = (Get-Command signtool.exe -CommandType Application -ErrorAction Stop).Source;" ^
   "$hub = Get-Item -LiteralPath 'publish\mb_MBXHub.dll';" ^
   "$version = ([string]$hub.VersionInfo.ProductVersion).Split('+')[0];" ^
   "if ($version -notmatch '^[0-9]+(?:\.[0-9]+){3}(?:-[A-Za-z0-9._-]+)?$') { throw 'Invalid Hub product version in publish\mb_MBXHub.dll.' };" ^
@@ -27,8 +35,15 @@ pushd "%~dp0" || exit /b 1
   "  Write-Host ('Packaging ' + $name + '.exe');" ^
   "  & $rar a -cfg- -sfx -s -m3 -md32m -rr3 -k ('-z' + $comment) $stage '@MBXDIST.lst';" ^
   "  if ($LASTEXITCODE -ne 0) { throw ('WinRAR failed with exit code ' + $LASTEXITCODE) };" ^
+  "  Write-Host ('Signing ' + $name + '.exe with HALRAD LLC...');" ^
+  "  & $signTool sign /a /n 'Halrad LLC' /d 'MBXHub All-in-One Installer' /du 'https://mbxhub.com/' /fd sha256 /tr 'http://timestamp.sectigo.com' /td sha256 $stage;" ^
+  "  if ($LASTEXITCODE -ne 0) { throw ('Package signing or timestamping failed with exit code ' + $LASTEXITCODE) };" ^
+  "  & $signTool verify /pa /v /tw $stage;" ^
+  "  if ($LASTEXITCODE -ne 0) { throw ('Package signature verification failed with exit code ' + $LASTEXITCODE) };" ^
+  "  $hash = (Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash;" ^
   "  [IO.File]::Move($stage, $output);" ^
   "  Write-Host ('Created ' + $output);" ^
+  "  Write-Host ('SHA-256  ' + $hash);" ^
   "} finally {" ^
   "  [IO.File]::Delete($comment); [IO.File]::Delete($stage);" ^
   "}"
