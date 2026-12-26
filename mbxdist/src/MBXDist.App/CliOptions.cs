@@ -14,14 +14,15 @@ public sealed class CliOptions
     public bool Yes { get; private set; }
     public bool NoSelfUpdate { get; private set; }
     internal bool ResumeOnline { get; private set; }
-    internal string? FeedOverride { get; private set; }
-    public string Feed => FeedOverride ?? AppInfo.DefaultFeedBaseUrl;
-    internal string InstallerFeed => FeedOverride ?? UpdateSources.Current.InstallerFeed.AbsoluteUri;
+    internal bool Ppe { get; private set; }
+    public string Feed => UpdateSources.Ppe?.Sources.InstallerFeed.AbsoluteUri ?? AppInfo.DefaultFeedBaseUrl;
+    internal string InstallerFeed => UpdateSources.Current.InstallerFeed.AbsoluteUri;
     public string Config { get; private set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MBXDist", "mbxdist-state.json");
     public string? FeedRoot { get; private set; }
     public static CliOptions Parse(string[] args)
     {
         var options = new CliOptions(); var positional = new List<string>();
+        bool customState = false;
         for (int i = 0; i < args.Length; i++)
         {
             var option = args[i].ToLowerInvariant();
@@ -41,8 +42,10 @@ public sealed class CliOptions
                 case "--yes": options.Yes = true; break;
                 case "--no-self-update": options.NoSelfUpdate = true; break;
                 case "--resume-online": options.ResumeOnline = true; break;
-                case "--feed": options.FeedOverride = Value(); break;
-                case "--config": options.Config = Path.GetFullPath(Value()); break;
+                case "--feed": throw new ArgumentException(
+                    "MBXDist no longer accepts --feed. For a test installation, reopen this copy with gui --ppe and a signed PPE configuration.");
+                case "--ppe": options.Ppe = true; break;
+                case "--config": customState = true; options.Config = Path.GetFullPath(Value()); break;
                 case "--feed-root": options.FeedRoot = Path.GetFullPath(Value()); break;
                 case "--version": positional.Add("version"); break;
                 case "--help": case "-h": positional.Add("help"); break;
@@ -51,9 +54,13 @@ public sealed class CliOptions
                     positional.Add(args[i]); break;
             }
         }
-        if (!Uri.TryCreate(options.Feed, UriKind.Absolute, out var feed) || feed.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(feed.UserInfo))
-            throw new ArgumentException("--feed must be an HTTP(S) URL without credentials");
+        if (options.Ppe)
+        {
+            if (customState) throw new ArgumentException("--ppe uses separate state. Omit --config.");
+            options.Config = PpeProfile.StatePath;
+        }
         if (positional.Count > 0) { options.Verb = positional[0].ToLowerInvariant(); options.Words.AddRange(positional.Skip(1)); }
+        else if (options.Ppe && !options.Json && !options.Yes && !options.DryRun) options.Verb = "gui";
         else if (!Console.IsInputRedirected && !Console.IsOutputRedirected && !options.Json && !options.Yes && !options.DryRun) options.Verb = "ux";
         if (options.ResumeOnline && (options.Verb != "gui" || !options.NoSelfUpdate))
             throw new ArgumentException("--resume-online requires gui --no-self-update");

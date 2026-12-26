@@ -1,13 +1,13 @@
 namespace MBXDist.App;
 
 /// <summary>Compile-time app identity + defaults. The catalog and manifests are embedded resources
-/// (see Embedded/). The feed URL is overridable; certificate pins are compile-time trust configuration.</summary>
+/// (see Embedded/). Production feed addresses and trusted certificate pins ship with the client.</summary>
 public static class AppInfo
 {
     public const string Version = "0.2.1";
     internal static readonly System.Net.Http.Headers.ProductInfoHeaderValue UserAgent = new("MBXDist", Version);
 
-    /// <summary>Well-known feed base URL (raw static host). Overridable via --feed.</summary>
+    /// <summary>Production base URL for resources in the embedded catalog.</summary>
     public const string DefaultFeedBaseUrl = "https://raw.githubusercontent.com/halrad-com/mbxhub/main/";
 
     /// <summary><b>SHA-256</b> cert hash(es) of the code-signing cert MBXDist trusts.

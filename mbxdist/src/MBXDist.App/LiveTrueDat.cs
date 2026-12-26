@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
-using System.Security.Cryptography.Pkcs;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -66,28 +65,6 @@ internal sealed class LiveTrueDat
         }
     }
 
-    private static void VerifySignature(JsonElement files, JsonElement signature)
-    {
-        // The signature covers the original UTF-8 array, including its punctuation
-        // and escapes. Never reconstruct a signed payload from parsed values.
-        if (signature.ValueKind != JsonValueKind.String || !signature.TryGetBytesFromBase64(out var encoded))
-            throw new InvalidDataException("Invalid TrueDat signature.");
-        var envelope = new SignedCms();
-        envelope.Decode(encoded);
-        if (envelope.ContentInfo.Content.Length != 0 || envelope.ContentInfo.ContentType.Value != "1.2.840.113549.1.7.1")
-            throw new InvalidDataException("Expected a detached TrueDat signature.");
-
-        var cms = new SignedCms(new ContentInfo(Encoding.UTF8.GetBytes(files.GetRawText())), detached: true);
-        cms.Decode(encoded);
-        if (cms.SignerInfos.Count != 1 || cms.SignerInfos[0].DigestAlgorithm.Value != "2.16.840.1.101.3.4.2.1"
-            || cms.SignerInfos[0].Certificate is not { } certificate
-            || !AppInfo.PinnedThumbprints.Contains(certificate.GetCertHashString(HashAlgorithmName.SHA256),
-                StringComparer.OrdinalIgnoreCase))
-            throw new InvalidDataException("The TrueDat list must be signed by a trusted publisher using SHA-256.");
-        // The pinned signing certificate is the trust anchor, including during offline recovery.
-        cms.CheckSignature(verifySignatureOnly: true);
-    }
-
     private LiveTrueDat(byte[] bytes)
     {
         var manifest = JsonSerializer.Deserialize<Manifest>(bytes, LiveChannelSource.Json);
@@ -97,7 +74,7 @@ internal sealed class LiveTrueDat
             throw new InvalidDataException("Incomplete or unsupported TrueDat manifest.");
         if (manifest.Signature.ValueKind != JsonValueKind.Undefined)
         {
-            VerifySignature(manifest.Files, manifest.Signature);
+            PublisherSignature.Verify(manifest.Files, manifest.Signature, "TrueDat list");
             Proof = Encoding.UTF8.GetString(bytes);
         }
 

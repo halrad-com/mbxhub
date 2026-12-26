@@ -205,6 +205,7 @@ public sealed class InstallerPresenter
         try
         {
             if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path)) return "Choose the MusicBee folder or its Plugins folder to install into.";
+            UpdateSources.Ppe?.RequireFolder(path);
             if (File.Exists(Path.Combine(path, "MusicBee.exe")))
                 return "Choose a MusicBee installation with an existing Plugins folder.";
             FeedValidation.UnderRoot(path, "mb_MBXHub.dll");

@@ -14,6 +14,8 @@ public sealed partial class InstallerForm
     // browser save it. This does not install anything or select a channel.
     private void GetOfflinePackage()
     {
+        // The browser follows redirects outside the protected update transport.
+        if (UpdateSources.Ppe is not null) return;
         var url = UpdateSources.Current.OfflinePackage.AbsoluteUri;
         try
         {

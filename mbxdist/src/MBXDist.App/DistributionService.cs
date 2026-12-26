@@ -19,7 +19,10 @@ public sealed partial class DistributionService
     private readonly Func<string, Manifest> _manifest;
     private readonly ISignatureCheck _signature;
     private readonly PinnedThumbprintPolicy _policy;
-    private static readonly HttpClient FeedHttp = new()
+    private static readonly HttpClient FeedHttp = new(new UpdateSources.Handler(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false, UseCookies = false, UseProxy = UpdateSources.Ppe is null
+    }))
     {
         DefaultRequestHeaders = { UserAgent = { AppInfo.UserAgent } }
     };
@@ -107,7 +110,7 @@ public sealed partial class DistributionService
     }
     private static string[] Arguments(InstallRequest request, bool dryRun)
     {
-        var args = new List<string> { "update", request.PackageId, "--channel", request.Channel.ToString().ToLowerInvariant(), "--destination", request.Destination, "--config", request.Config, "--feed", request.Feed, "--no-self-update" };
+        var args = new List<string> { "update", request.PackageId, "--channel", request.Channel.ToString().ToLowerInvariant(), "--destination", request.Destination, "--config", request.Config, "--no-self-update" };
         if (request.SwitchChannel) args.Add("--switch-channel");
         if (dryRun) args.Add("--dry-run");
         return args.ToArray();
@@ -161,7 +164,7 @@ public sealed partial class DistributionService
             case "version": return Output(0, new { version = AppInfo.Version }, $"MBXDist {AppInfo.Version}");
             case "help":
                 return Output(0, new { commands = new[] { "gui", "check", "update [id...]", "verify [id...]", "repair [id...]", "status", "list", "init <root> <absolute-path>", "version", "validate-feed --feed-root <path>" } },
-                "MBXDist: gui | check | update [id...] | verify [id...] | repair [id...] | status | list | init <root> <absolute-path> | version\nOptions: --channel stable|preview --switch-channel --destination <folder> --config <state-file> --feed <url> --json --yes --no-self-update --dry-run\nUpdate without IDs updates installed packages only; select an ID to install it. Dry-run never changes files.");
+                "MBXDist: gui | check | update [id...] | verify [id...] | repair [id...] | status | list | init <root> <absolute-path> | version\nOptions: --channel stable|preview --switch-channel --destination <folder> --config <state-file> | --ppe (signed local test configuration) --json --yes --no-self-update --dry-run\nUpdate without IDs updates installed packages only; select an ID to install it. Dry-run never changes files.");
             case "list": return Output(0, new { channel = _channel, packages = _catalog.Packages }, string.Join(Environment.NewLine, _catalog.Packages.Select(p => $"{p.Id}  {p.Version}")));
             case "validate-feed":
                 try
@@ -423,12 +426,18 @@ public sealed partial class DistributionService
         {
             foreach (var target in targets.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
             {
+                UpdateSources.Ppe?.RequireTarget(target);
                 var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(target.ToUpperInvariant())));
                 streams.Add(new FileStream(Path.Combine(root, key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
             }
             return new HeldLocks(streams);
         }
-        catch { foreach (var stream in streams) stream.Dispose(); throw new IOException("another operation owns an installation target"); }
+        catch (Exception ex)
+        {
+            foreach (var stream in streams) stream.Dispose();
+            if (ex is VerificationException or InvalidDataException) throw;
+            throw new IOException("another operation owns an installation target", ex);
+        }
     }
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("SingleFile", "IL3000",

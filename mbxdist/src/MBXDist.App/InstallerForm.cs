@@ -129,7 +129,7 @@ public sealed partial class InstallerForm : Form
     public InstallerForm(ReleaseIndex releases, DistributionService service, CliOptions options)
     {
         _service = service; _config = options.Config; _options = options;
-        Text = $"MBXHub installer   ·   MBXDist {AppInfo.Version}";
+        Text = $"MBXHub installer   ·   MBXDist {AppInfo.Version}" + (options.Ppe ? "   ·   PPE" : "");
         var appIcon = new Icon(typeof(InstallerForm), "Assets.mbxdist.ico");
         Icon = appIcon;
         Disposed += (_, _) => appIcon.Dispose();
@@ -192,6 +192,7 @@ public sealed partial class InstallerForm : Form
         };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _actions.Controls.AddRange([_apply, _resume, _review, _checkOnline, _discard, _settings, _verify, _offlinePackage]);
+        if (options.Ppe) _offline.Enabled = _offlinePackage.Enabled = false;
         _offlinePackage.Click += (_, _) => GetOfflinePackage();
         _checkOnline.Click += async (_, _) => await CheckOnlineAsync();
         _discard.Click += async (_, _) => await RunOperationAsync(Operation.Discard);
@@ -405,6 +406,8 @@ public sealed partial class InstallerForm : Form
         try
         {
             var path = MusicBeeDestination.Resolve(selected);
+            if (UpdateSources.Ppe is { } ppe && !SameFolder(path, ppe.Plugins))
+                throw new InvalidDataException($"This PPE configuration is limited to {ppe.Plugins}.");
             if (InstallerPreferences.OwnedDestination(_state) is { } owned && !SameFolder(path, owned))
             {
                 DisplayDestinations();
@@ -446,8 +449,16 @@ public sealed partial class InstallerForm : Form
         var running = await Task.Run(MusicBeeDestination.Running, token);
         if (token.IsCancellationRequested || IsDisposed) return;
         var plugins = _presenter.Destination;
+        if (UpdateSources.Ppe is { } ppe)
+        {
+            plugins = ppe.Plugins;
+            foreach (var folder in new[] { _folders.Cast, _folders.Go, _folders.TrueDat, _folders.DiffyCat, _folders.Library })
+                if (folder is not null) ppe.RequireFolder(folder);
+            running = running.Where(path => SameFolder(path, plugins)).ToArray();
+            _suggestTrueDat = false; // Never adopt a tool from the user's production AppData.
+        }
         // A stale setup choice must not hide a portable copy started for Check again.
-        if ((!_loaded || _step == Step.Finding && !_advanced.Visible) && InstallerPreferences.OwnedDestination(_state) is null
+        else if ((!_loaded || _step == Step.Finding && !_advanced.Visible) && InstallerPreferences.OwnedDestination(_state) is null
             && plugins.Length != 0 && !MusicBeeDestination.IsInstallation(plugins))
         {
             plugins = "";
@@ -570,6 +581,9 @@ public sealed partial class InstallerForm : Form
         if (IsDisposed) return;
         _state = state;
         _rescan = true;
+        if (UpdateSources.Ppe is { } ppe && InstallerPreferences.OwnedDestination(state) is { } owned &&
+            !SameFolder(owned, ppe.Plugins))
+            throw new InvalidDataException("The saved PPE state belongs to a different MusicBee folder.");
         var saved = state.Replication;
         _installed.Text = saved?.Pending == true
             ? $"{DistributionService.PendingSummary(saved)}\nDestination    {saved.Destination}"
@@ -644,7 +658,7 @@ public sealed partial class InstallerForm : Form
             if (token.IsCancellationRequested) return;
             if (error is not null) { ShowSettings(true); _status.Text = error; return; }
             var request = new InstallRequest(Package, channel, destination, _config,
-                _state.Replication is not null || _state.Channel != channel, _options.Feed);
+                _state.Replication is not null || _state.Channel != channel);
             var plan = await Task.Run(() => _service.PlanAsync(request, token), token);
             if (token.IsCancellationRequested) return;
             _summary.Rows.Add("MBXHub + Shell", plan.TargetVersion, plan.InstalledVersion ?? "Not installed",

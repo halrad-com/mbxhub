@@ -25,11 +25,12 @@ public class CliContractTests : IDisposable
     }
 
     [Fact]
-    public async Task Feed_option_before_verb_is_parsed_as_an_option()
+    public async Task Raw_feed_override_is_rejected_before_opening_state()
     {
-        var result = await Run("--feed", "http://127.0.0.1:9/", "version", "--json");
-        Assert.Equal(0, result.Code);
-        Assert.Equal(AppInfo.Version, JsonDocument.Parse(result.Output).RootElement.GetProperty("version").GetString());
+        var result = await Run("--feed", "http://127.0.0.1:9/", "check", "--json");
+        Assert.Equal(1, result.Code);
+        Assert.Contains("--feed", JsonDocument.Parse(result.Output).RootElement.GetProperty("error").GetString());
+        Assert.False(File.Exists(Config));
     }
 
     [Fact]

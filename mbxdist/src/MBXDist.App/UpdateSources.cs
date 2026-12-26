@@ -3,12 +3,30 @@ using MBXDist.Core.Model;
 
 namespace MBXDist.App;
 
-// Only the manifest embedded in this installer defines its online sources.
+// Production uses the embedded sources. Only an explicit, verified PPE launch can replace the set.
 internal sealed record UpdateSources(int SchemaVersion, Uri HubChannels, Uri TrueDatManifest,
     Uri OfflinePackage, ReleaseChannel OfflineChannel, Uri InstallerFeed, string InstallerMarker)
 {
     private static readonly Lazy<UpdateSources> Embedded = new(Load);
-    public static UpdateSources Current => Embedded.Value;
+    internal static PpeProfile? Ppe { get; private set; }
+    public static UpdateSources Current => Ppe?.Sources ?? Embedded.Value;
+
+    // Called once at process startup, before constructing any window or running a command.
+    internal static void EnablePpe()
+    {
+        if (Ppe is not null) throw new InvalidOperationException("PPE was already selected.");
+        Ppe = PpeProfile.Load();
+    }
+
+    // Check each request, including downloads started long after the review.
+    internal sealed class Handler(SocketsHttpHandler transport) : DelegatingHandler(transport)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Ppe?.AuthorizeRequest(request.RequestUri);
+            return base.SendAsync(request, token);
+        }
+    }
 
     private static UpdateSources Load()
     {

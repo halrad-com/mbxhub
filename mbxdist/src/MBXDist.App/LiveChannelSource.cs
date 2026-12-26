@@ -57,12 +57,12 @@ internal sealed class LiveChannelSource : IReplicationSource
     private const int MaxListBytes = 64 * 1024;
     private const int MaxZipBytes = 64 * 1024 * 1024;
     private const int MaxExpandedBytes = 128 * 1024 * 1024;
-    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    private static readonly HttpClient Http = new(new UpdateSources.Handler(new SocketsHttpHandler
     {
         AllowAutoRedirect = false, UseCookies = false, Credentials = null, UseProxy = false,
         ConnectTimeout = TimeSpan.FromSeconds(10), MaxResponseHeadersLength = 32,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-    })
+    }))
     {
         Timeout = Timeout.InfiniteTimeSpan,
         DefaultRequestHeaders = { UserAgent = { AppInfo.UserAgent } }
@@ -142,7 +142,7 @@ internal sealed class LiveChannelSource : IReplicationSource
             !url.AbsolutePath.StartsWith(directory.AbsolutePath, StringComparison.Ordinal) ||
             !url.AbsolutePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
             !url.AbsolutePath.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '.' or '-' or '_'))
-            throw new InvalidDataException("The channel does not point to a ZIP under mbxhub.com/downloads.");
+            throw new InvalidDataException("The channel must point to a ZIP under the selected download directory.");
     }
 
     private static IReadOnlyDictionary<string, (SourceComponent File, DateTime ModifiedUtc)>? ReadCompanions(Entry entry)

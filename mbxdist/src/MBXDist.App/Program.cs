@@ -31,6 +31,7 @@ internal static class Program
             }
             var signature = new WindowsAuthenticodeCheck(); var policy = new PinnedThumbprintPolicy(AppInfo.PinnedThumbprints);
             var options = CliOptions.Parse(args);
+            if (options.Ppe) UpdateSources.EnablePpe();
             if (args.Length == 0 || options.Verb is "gui" or "ux")
             {
                 ApplicationConfiguration.Initialize();
@@ -43,7 +44,9 @@ internal static class Program
         catch (Exception ex)
         {
             int code = ex is VerificationException ? 30 : 1;
-            if (args.Length == 0) InstallerDialog.Inform(null, "MBXDist couldn’t start", ex.Message);
+            if (!json && (args.Length == 0 || args[0].Equals("gui", StringComparison.OrdinalIgnoreCase)
+                || args.Length == 1 && args[0].Equals("--ppe", StringComparison.OrdinalIgnoreCase)))
+                InstallerDialog.Inform(null, "MBXDist couldn’t start", ex.Message);
             else if (json) Console.WriteLine(JsonSerializer.Serialize(new { exitCode = code, error = ex.Message }, FeedJson.Options));
             else Console.Error.WriteLine($"error: {ex.Message}");
             return code;

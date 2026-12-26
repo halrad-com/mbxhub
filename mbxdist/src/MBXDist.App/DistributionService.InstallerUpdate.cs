@@ -41,8 +41,14 @@ public sealed partial class DistributionService
             ct.ThrowIfCancellationRequested();
 
             // Resume this one online check. No preference or release channel is changed here.
-            List<string> args = ["gui", "--config", options.Config, "--no-self-update", "--resume-online"];
-            if (options.FeedOverride is { } feed) args.AddRange(["--feed", feed]);
+            List<string> args = ["gui", "--no-self-update", "--resume-online"];
+            if (options.Ppe)
+            {
+                // The replacement authenticates the profile again before making any requests.
+                UpdateSources.Ppe!.EnsureCurrent();
+                args.Add("--ppe");
+            }
+            else args.AddRange(["--config", options.Config]);
             if (options.Channel is { } channel) args.AddRange(["--channel", channel.ToString()]);
             await SelfSwap.RunAsync(staged, ownPath, args, path => updater.Verify(path, version), waitForExit: false);
         }
