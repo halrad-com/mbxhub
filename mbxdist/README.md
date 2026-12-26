@@ -32,6 +32,14 @@ The internal client supports **Check online** without an embedded catalog. Revie
 
 If MusicBee or its Shell is using the files, MBXDist asks before closing them. **Restart now** closes MusicBee and its Shell, finishes the update and opens MusicBee again. **Later** keeps the verified files ready. Click **Finish update** when you want to continue.
 
+### Cast and MBXGo online checks
+
+**Check online** compares Cast and MBXGo separately against the selected channel. Hover over an Online or Installed version to see the full product version and SHA-256 hash. Matching files show **Up to date**. A missing or older file can be installed on its own even when Hub and Shell are current. MBXDist downloads and verifies the shared ZIP once for that update and writes only the selected files.
+
+**Not in channel** means the publisher omitted that file from this release. Older channel lists without component information show **With Hub** until the ZIP is checked during an update. **Hash mismatch** means the installed file carries the published product version but different bytes. Check the file's origin before replacing it. The installer keeps that copy when the date is the only indication that the published file might be newer.
+
+The publisher generates `channels.<channel>.components` from each versioned ZIP. The optional `cast` and `go` entries contain `version`, `productVersion`, `size`, `sha256` and `modifiedUtc`. File names and destination rules remain local. A ZIP with missing, extra or mismatched companion files fails verification against this list.
+
 ### Switch between Stable and Preview
 
 The first time you choose **Check online**, pick **Stable** or **Preview**. Future online checks follow the channel you install.

@@ -83,7 +83,7 @@ public sealed partial class InstallerForm
             return (choice, null);
         }
 
-        var review = new OnlineReview(release, null, null, null, [], disk, destination, folders,
+        var review = new OnlineReview(release, true, null, null, null, [], disk, destination, folders,
             target, false, InstallerPreferences.StateKey(_state));
         return (choice, await PrepareOnlineAsync(review, current));
     }
@@ -101,12 +101,6 @@ public sealed partial class InstallerForm
         public override string ToString() => Release is not null ? $"Package + {Release.Channel}"
             : Tools is not null ? "Package + TrueDat" : "Package (offline)";
     }
-
-    private sealed record DiskFile(SourceComponent? File, DateTime? Modified, string? Problem = null);
-
-    private sealed record OnlineReview(LiveRelease? Download, LiveTrueDat? Tools, FolderSource? Package,
-        SourceInventory? Bundled, IReadOnlyList<FilePick> Changes, IReadOnlyDictionary<string, DiskFile> Installed,
-        string Destination, ComponentFolders Folders, ReleaseChannel? Channel, bool OtherChannel, string StateKey);
 
     private async Task<bool> LocateMusicBeeAsync()
     {
@@ -409,6 +403,10 @@ public sealed partial class InstallerForm
             if (file is null) return absent;
             if (SourceComponent.HelperIds.Contains(file.Id) && date is { } time)
                 return time.ToLocalTime().ToString("MMM d, yyyy h:mm tt");
+            // Cast uses a commit ID instead of a Hub build stamp. Keep its version visible in narrow columns.
+            if (file.Id == "cast" && file.ProductVersion.Split('+') is [var version, { Length: 40 } commit]
+                && commit.All(char.IsAsciiHexDigit))
+                return $"{version} · {commit[..8]}";
             return BuildLabel(file.ProductVersion);
         }
         void Row(string id, string online, string action)
@@ -423,6 +421,13 @@ public sealed partial class InstallerForm
             row.Cells[1].ToolTipText = file is null ? package?.Unavailable.GetValueOrDefault(id) ?? "No package file"
                 : $"{package!.Root}\n{file.FileName}\n{file.ProductVersion}";
             row.Cells[2].ToolTipText = targets[id];
+            if (id is "cast" or "go")
+            {
+                if (local.File is { } installed)
+                    row.Cells[2].ToolTipText += $"\n{installed.ProductVersion}\nSHA-256 {installed.Sha256}";
+                if (release?.Companion(id) is { } companion)
+                    row.Cells[4].ToolTipText = $"{companion.ProductVersion}\nSHA-256 {companion.Sha256}";
+            }
             row.Cells[3].Style.ForeColor = action is "Download" or "Copy from package"
                 ? Shade(Color.RoyalBlue, Color.LightSkyBlue) : ResultColor(action);
         }
@@ -454,16 +459,25 @@ public sealed partial class InstallerForm
 
         foreach (var id in optional)
         {
-            // The channel advertises one ZIP. Its optional files become known
-            // only after the user requests that update.
             var local = disk[id];
-            var pick = local.Problem is not null || otherChannel ? null :
-                ThreeWaySource.Choose(local.File, local.Modified, InPackage(id), package?.ModifiedUtc(id), null, null);
-            if (!download && pick is not null) changes.Add(pick);
-            Row(id, release is null ? "Unavailable" : "With Hub",
-                local.Problem ?? (download ? "Checked with bundle on Update" : pick is not null ? "Copy from package"
-                    : otherChannel ? "Keep current channel" : InPackage(id) is null && release is not null
-                    ? "Checked with Hub update" : CurrentResult(id, null)));
+            var packaged = otherChannel ? null : InPackage(id);
+            var web = release?.Companion(id);
+            var (action, pick) = OnlineReview.CompareCompanion(local, packaged, package?.ModifiedUtc(id),
+                web, release?.ModifiedUtc(id));
+            if (release is { HasCompanions: false })
+            {
+                // Older publishers only identify the ZIP. Resolve these roles once the pair is downloaded.
+                if (!download && pick is not null) changes.Add(pick);
+                Row(id, "With Hub", local.Problem ?? (download ? "Checked with bundle on Update"
+                    : otherChannel ? "Keep current channel" : packaged is null ? "Checked with Hub update" : action));
+                continue;
+            }
+
+            if (pick is not null) changes.Add(pick);
+            if (action == "Hash mismatch")
+                notes.Add($"{layout.DisplayName(id)} has the published version but different bytes. Kept the installed file.");
+            Row(id, Describe(web, null, release is null ? "Unavailable" : "Not in channel"), action);
+            Trace.TraceInformation("Compared {0} with {1}. {2}.", id, web?.ProductVersion ?? "no online file", action);
         }
         foreach (var id in targets.Keys.Except(layout.PeerRoles))
         {
@@ -500,7 +514,7 @@ public sealed partial class InstallerForm
 
         if ((download || changes.Count > 0) && _presenter.AcceptReview(revision, true))
         {
-            _onlineReview = new OnlineReview(download ? release : null, choice.Tools, package, bundled, changes,
+            _onlineReview = new OnlineReview(release, download, choice.Tools, package, bundled, changes,
                 disk, destination, folders, download || useBundle && matchesChannel ? release?.Channel : null, otherChannel,
                 InstallerPreferences.StateKey(_state));
             bool fresh = (download || useBundle) && disk["hub"].File is null;
@@ -519,32 +533,9 @@ public sealed partial class InstallerForm
             ? $"Downloading and verifying {release.Channel} {release.Label}…" : "Preparing the selected files…";
         var plan = await Task.Run(async () =>
         {
-            var selected = review.Changes.ToList();
-            LiveChannelSource? online = null;
-            if (review.Download is { } hub)
-            {
-                online = await _service.DownloadLiveAsync(hub, CancellationToken.None);
-                foreach (var id in (review.Folders.Layout ?? InstallManifest.Default).PeerRoles)
-                {
-                    var installed = review.Installed[id];
-                    if (installed.Problem is not null) continue;
-                    var offered = online.Inventory.Components.SingleOrDefault(file => file.Id == id);
-                    if ((review.Folders.Layout ?? InstallManifest.Default).Group(id) == "hub")
-                    {
-                        if (offered is null) throw new InvalidDataException("The Hub bundle is incomplete.");
-                        selected.Add(new FilePick(offered, false));
-                        continue;
-                    }
-                    var packaged = review.OtherChannel ? null : review.Bundled?.Components.SingleOrDefault(file => file.Id == id);
-                    var pick = ThreeWaySource.Choose(installed.File, installed.Modified, packaged,
-                        review.Package?.ModifiedUtc(id), offered, online.ModifiedUtc(id));
-                    if (pick is not null) selected.Add(pick);
-                }
-            }
-            var downloads = review.Changes.Where(item => !item.Packaged).Select(item => item.File).ToList();
-            if (downloads.Count > 0)
-                online = LiveChannelSource.WithTrueDat(online, review.Tools!, downloads);
-            var source = new ThreeWaySource(review.Package, review.Bundled, online, review.Channel, selected);
+            var online = review.Download is { } bundle
+                ? await _service.DownloadLiveAsync(bundle, CancellationToken.None) : null;
+            var source = review.Resolve(online, switching: switchFrom is not null);
             return _service.PlanComparison(_config, review.Destination, source, review.Folders, switchFrom);
         });
         if (plan.Fingerprint != review.StateKey || plan.Intent.Components.Any(file =>
