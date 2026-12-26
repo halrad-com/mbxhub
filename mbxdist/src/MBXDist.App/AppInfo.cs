@@ -5,6 +5,7 @@ namespace MBXDist.App;
 public static class AppInfo
 {
     public const string Version = "0.2.0";
+    internal static readonly System.Net.Http.Headers.ProductInfoHeaderValue UserAgent = new("MBXDist", Version);
 
     /// <summary>Well-known feed base URL (raw static host). Overridable via --feed.</summary>
     public const string DefaultFeedBaseUrl = "https://raw.githubusercontent.com/halrad-com/mbxhub/main/";

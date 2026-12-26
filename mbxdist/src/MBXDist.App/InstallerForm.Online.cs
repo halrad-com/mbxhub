@@ -99,7 +99,6 @@ public sealed partial class InstallerForm
     // determines which release to offer, never whether to connect.
     private sealed record OnlineChoice(LiveRelease? Release, LiveRelease? OtherChannel, LiveTrueDat? Tools, string? HubError, string? ToolsError)
     {
-        public string? InstallerVersion { get; set; }
         public override string ToString() => Release is not null ? $"Package + {Release.Channel}"
             : Tools is not null ? "Package + TrueDat" : "Package (offline)";
     }
@@ -155,21 +154,35 @@ public sealed partial class InstallerForm
         ShowStep(Step.Checking);
         _inputs.Enabled = _actions.Enabled = false;
         _progress.Visible = true;
-        _status.Text = "Checking MBXHub and TrueDat…";
+        _status.Text = "Checking for an MBXDist update…";
         _reviewCancellation = new CancellationTokenSource();
         var token = _reviewCancellation.Token;
         OnlineChoice? choice = null;
         try
         {
-            // All lookups share the user's consent. The installer never interrupts the comparison.
-            _installerUpdateNote = null;
-            var installerCheck = CheckInstallerOfferAsync(token);
+            var (installerVersion, note) = await CheckInstallerOfferAsync(token);
+            if (token.IsCancellationRequested || IsDisposed) return;
+            _installerUpdateNote = note;
+            if (installerVersion is not null)
+            {
+                bool update = await OfferInstallerUpdateAsync(installerVersion, token);
+                if (token.IsCancellationRequested || IsDisposed) return;
+                if (update && await InstallOfferedVersionAsync(installerVersion))
+                {
+                    // The verified replacement resumes this check with --no-self-update.
+                    Close();
+                    return;
+                }
+                if (token.IsCancellationRequested || IsDisposed || !CanCheckOnline || _presenter.Busy) return;
+                ShowStep(Step.Checking);
+                _progress.Visible = true;
+            }
+
+            _status.Text = "Checking MBXHub and TrueDat…";
             var hubCheck = LookupAsync("MBXHub", LiveChannelSource.CheckAsync(token));
             var toolCheck = LookupAsync("TrueDat", LiveTrueDat.CheckAsync(token));
-            await Task.WhenAll(hubCheck, toolCheck, installerCheck);
+            await Task.WhenAll(hubCheck, toolCheck);
             if (token.IsCancellationRequested || IsDisposed) return;
-            var (installerVersion, note) = await installerCheck;
-            _installerUpdateNote = note;
             var (channels, hubError) = await hubCheck;
             var (tools, toolsError) = await toolCheck;
             LiveRelease? release = null;
@@ -185,7 +198,7 @@ public sealed partial class InstallerForm
             }
             if (release is not null || tools is not null || hubError is not null)
                 choice = new OnlineChoice(release, channels?.Values.FirstOrDefault(r => r.Channel != release?.Channel),
-                    tools, hubError, toolsError) { InstallerVersion = installerVersion };
+                    tools, hubError, toolsError);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex)

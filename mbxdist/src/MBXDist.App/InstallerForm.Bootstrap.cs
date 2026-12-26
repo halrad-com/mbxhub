@@ -90,8 +90,7 @@ public sealed partial class InstallerForm
             _target.MaximumSize = new Size(Math.Max(200, width - _changeTarget.PreferredWidth - 20), 0);
         };
         _advanced.Controls.AddRange([_summary, _inputs, _locations]);
-        AddInstallerOffer();
-        _pages.Controls.AddRange([_advanced, _overview, _copyLocations, _copies, _installerBanner]);
+        _pages.Controls.AddRange([_advanced, _overview, _copyLocations, _copies]);
         body.Controls.AddRange([_pages, header]);
 
         _primary.FlatAppearance.BorderSize = 0;
@@ -207,7 +206,6 @@ public sealed partial class InstallerForm
         Trace.TraceInformation("Installer step {0} -> {1}.", _step, step);
         _step = step;
         _downloadAddress.Visible = false;
-        ShowInstallerOffer(step);
         if (step == Step.Unavailable)
         {
             _inputs.Enabled = _actions.Enabled = _viewSwitch.Enabled = false;
@@ -244,7 +242,7 @@ public sealed partial class InstallerForm
         _localFiles.Visible = online && (source || (ready || step == Step.Recovery) && (IsOnline || peer));
         _online.Visible = online && (step == Step.Review || (step is Step.Current or Step.Incomplete or Step.Recovery) && !IsOnline);
         _online.Text = IsOnline ? "Check online again" : "Check online";
-        _offline.Visible = choose || source || step is Step.Current or Step.Incomplete || step == Step.Review && _installerBanner.Visible;
+        _offline.Visible = choose || source || step is Step.Current or Step.Incomplete;
         _next = null;
         void Action(string text, Func<Task> next)
         {
@@ -285,7 +283,7 @@ public sealed partial class InstallerForm
                 Action("Check online", CheckOnlineAsync);
                 break;
             case Step.UpdatingInstaller:
-                detail = "The installer will restart and check for updates again. MusicBee will stay open.";
+                detail = "MBXDist will restart and check MBXHub and TrueDat for updates. MusicBee will stay open.";
                 break;
             case Step.Checking:
                 detail = "Comparing available files with this installation. No files will change during the check.";

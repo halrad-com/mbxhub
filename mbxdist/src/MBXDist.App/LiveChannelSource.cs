@@ -62,7 +62,11 @@ internal sealed class LiveChannelSource : IReplicationSource
         AllowAutoRedirect = false, UseCookies = false, Credentials = null, UseProxy = false,
         ConnectTimeout = TimeSpan.FromSeconds(10), MaxResponseHeadersLength = 32,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-    }) { Timeout = Timeout.InfiniteTimeSpan };
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+        DefaultRequestHeaders = { UserAgent = { AppInfo.UserAgent } }
+    };
 
     private sealed record Bundle(Uri Url, long Size, string Sha256);
     private sealed record Entry(string Version, string Stage, string Build, Bundle Bundle, JsonElement Components = default);

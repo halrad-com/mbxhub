@@ -19,6 +19,10 @@ public sealed partial class DistributionService
     private readonly Func<string, Manifest> _manifest;
     private readonly ISignatureCheck _signature;
     private readonly PinnedThumbprintPolicy _policy;
+    private static readonly HttpClient FeedHttp = new()
+    {
+        DefaultRequestHeaders = { UserAgent = { AppInfo.UserAgent } }
+    };
     private readonly Func<string, IFeedClient> _client;
     public DistributionService(Catalog catalog, Func<string, Manifest> manifest, ISignatureCheck signature, PinnedThumbprintPolicy policy,
         Func<string, IFeedClient>? client = null)
@@ -31,7 +35,7 @@ public sealed partial class DistributionService
             if (result.Id != entry.Id || result.Version != entry.Version) throw new InvalidDataException("catalog/manifest identity or version mismatch");
             return result;
         };
-        _signature = signature; _policy = policy; _client = client ?? (url => new HttpFeedClient(url));
+        _signature = signature; _policy = policy; _client = client ?? (url => new HttpFeedClient(url, FeedHttp));
     }
 
     private readonly ReleaseIndex? _releases;
@@ -163,7 +167,7 @@ public sealed partial class DistributionService
                 try
                 {
                     FeedValidation.Catalog(_catalog, _manifest);
-                    var feedClient = new HttpFeedClient(options.Feed);
+                    var feedClient = new HttpFeedClient(options.Feed, FeedHttp);
                     var verifier = new UpdateService(feedClient, _signature, _policy, new Updater(), working, new Dictionary<string, string>());
                     foreach (var package in _catalog.Packages)
                         foreach (var resource in _manifest(package.Id).Resources)

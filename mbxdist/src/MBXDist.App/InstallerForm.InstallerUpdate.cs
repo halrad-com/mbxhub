@@ -7,34 +7,27 @@ namespace MBXDist.App;
 public sealed partial class InstallerForm
 {
     private string? _installerUpdateNote;
-    private readonly FlowLayoutPanel _installerBanner = new() { AutoSize = true, Dock = DockStyle.Top, Visible = false };
-    private readonly Label _installerVersion = Note("Installer update");
-
-    private void AddInstallerOffer()
+    // Keep the offer in the main window. Only the process that continues will query the products.
+    private async Task<bool> OfferInstallerUpdateAsync(string latest, CancellationToken token)
     {
+        var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var version = Note("Installer update");
+        version.Text = $"MBXDist {AppInfo.Version}    →    {latest} available";
+        version.Anchor = AnchorStyles.Left;
         var update = new Button { Text = "Update and restart MBXDist", AutoSize = true };
         var later = Link("Later");
-        _installerVersion.Anchor = AnchorStyles.Left;
-        _installerBanner.Controls.AddRange([_installerVersion, update, later]);
-        update.Click += async (_, _) => await InstallOfferedVersionAsync();
-        later.LinkClicked += (_, _) =>
-        {
-            if (_sources.SelectedItem is OnlineChoice choice) choice.InstallerVersion = null;
-            _installerBanner.Visible = false;
-            Trace.TraceInformation("Installer update deferred.");
-        };
-    }
-
-    // A marker is an offer for this comparison, never permission to restart.
-    private void ShowInstallerOffer(Step step)
-    {
-        if (step is (Step.Review or Step.Current or Step.Incomplete or Step.Finished or Step.Recovery) &&
-            CanCheckOnline && !_presenter.Busy && _sources.SelectedItem is OnlineChoice { InstallerVersion: { } latest })
-        {
-            _installerVersion.Text = $"MBXDist {AppInfo.Version}    →    {latest} available";
-            _installerBanner.Visible = true;
-        }
-        else _installerBanner.Visible = false;
+        update.Click += (_, _) => decision.TrySetResult(true);
+        later.LinkClicked += (_, _) => decision.TrySetResult(false);
+        using var banner = Line(version, update, later);
+        banner.Dock = DockStyle.Top;
+        _progress.Visible = false;
+        _heading.Text = "An MBXDist update is available";
+        _description.Text = "After restarting, MBXDist will check MBXHub and TrueDat for updates.";
+        _status.Text = "Choose Later to check for product updates with the current version of MBXDist.";
+        _pages.Controls.Add(banner);
+        bool accepted = await decision.Task.WaitAsync(token);
+        Trace.TraceInformation("MBXDist {0} update {1}.", latest, accepted ? "accepted" : "deferred");
+        return accepted;
     }
 
     private async Task<(string? Version, string? Note)> CheckInstallerOfferAsync(CancellationToken token)
@@ -54,39 +47,23 @@ public sealed partial class InstallerForm
         return (null, "Could not check for an MBXDist update.");
     }
 
-    private async Task InstallOfferedVersionAsync()
+    private async Task<bool> InstallOfferedVersionAsync(string latest)
     {
-        if (!_installerBanner.Visible || !_actions.Enabled || !CanCheckOnline ||
-            _sources.SelectedItem is not OnlineChoice { InstallerVersion: { } latest } ||
-            !_presenter.TryBeginOperation()) return;
-
-        CancelScan();
-        CancelReview();
-        _actions.Enabled = _inputs.Enabled = false;
-        _progress.Visible = true;
-        ShowStep(Step.UpdatingInstaller);
-        _status.Text = $"Downloading and verifying MBXDist {latest}…";
-        bool handedOff = false;
+        if (!CanCheckOnline || !_presenter.TryBeginOperation()) return false;
         try
         {
-            // The online check has finished. Its cancellation token belongs to the old review.
+            _progress.Visible = true;
+            ShowStep(Step.UpdatingInstaller);
+            _status.Text = $"Downloading and verifying MBXDist {latest}…";
             await Task.Run(() => _service.UpdateInstallerAsync(_options, latest, CancellationToken.None));
-            handedOff = true;
+            return true;
         }
         catch (Exception ex)
         {
             Trace.TraceWarning("MBXDist update failed. {0}", ex.Message);
             _installerUpdateNote = $"Could not update MBXDist. Continuing with {AppInfo.Version}.";
+            return false;
         }
-        finally
-        {
-            _presenter.EndApply();
-            _progress.Visible = false;
-        }
-        if (handedOff) { Close(); return; }
-
-        // Rebuild the approval from the same offers. No second online check.
-        _inputs.Enabled = _actions.Enabled = true;
-        await ReviewAsync();
+        finally { _presenter.EndApply(); }
     }
 }
