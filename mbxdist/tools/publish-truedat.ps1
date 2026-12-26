@@ -3,13 +3,18 @@
 # -Status previews changes without writing anything or using a private key.
 param(
     [Parameter(Position = 0)]
-    [string]$Folder = (Join-Path $PSScriptRoot '..\..\..\truedat\dist\truedat'),
+    [string]$Folder,
     [ValidateNotNullOrEmpty()][string]$OutputFolder,
     [ValidateNotNullOrEmpty()][string]$DeployTo,
     [switch]$Status
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 can leave $PSScriptRoot empty during parameter binding.
+if (-not $PSBoundParameters.ContainsKey('Folder')) {
+    $Folder = Join-Path $PSScriptRoot '..\..\..\truedat\dist\truedat'
+}
+
 . (Join-Path $PSScriptRoot 'common.ps1')
 Add-Type -AssemblyName System.IO.Compression
 if ($PSVersionTable.PSEdition -eq 'Desktop') { Add-Type -AssemblyName System.Security }
