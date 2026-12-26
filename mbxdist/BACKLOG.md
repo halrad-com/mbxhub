@@ -39,6 +39,7 @@ The [file viewer](src/MBXDist.App/FileViewer.cs) already supports headings, bull
 
 ## Publishing and recovery
 
+- **MBXDist self-update** — One-time follow-up after the next signed installer is published. Run a copy of 0.2.0 against the normal feed and choose **Check online**. Accept the installer update and confirm the new version relaunches, keeps the selected channel and destination, and resumes the Hub and TrueDat checks. This can wait until after release and requires no PPE setup.
 - Resolve large ZIP upload failures on the mapped drive. Verify both FFmpeg and FFprobe. The [TrueDat publisher](tools/publish-truedat.ps1) can skip matching ZIPs on retry and publishes the signed list last. Repeat the interrupted transfer and confirm it finishes without the manual uploads needed during the first rollout.
 - Decide whether the [separate Hub, TrueDat and installer feeds](src/MBXDist.App/Embedded/updates.json) need a shared signed catalog. TrueDat signs its file list. Hub promotion publishes an unsigned channel list with versioned ZIP links and hashes. MBXDist verifies the Hub ZIP hash and binary signatures. If a shared catalog is needed, generate and sign its rows during publishing and keep the client read-only.
 
