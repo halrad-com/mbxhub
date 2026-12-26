@@ -69,7 +69,7 @@ public sealed partial class InstallerForm
         var message = same
             ? $"You already have this build. Only your update channel will change to {target}."
             : $"MBXDist will update Hub and Shell, then check Cast and Go in the bundle. Future updates will follow {target}.";
-        if (!InstallerDialog.Confirm(this, $"Switch from {current} to {target}?", message,
+        if (!await ConfirmInlineAsync($"Switch from {current} to {target}?", message,
             same ? $"Switch to {target}" : $"Update to {target}", $"Stay on {current}",
             fields: [("Installed", installed), (target.ToString(), release.Label), ("Destination", destination)],
             warning: target == ReleaseChannel.Preview
@@ -99,6 +99,7 @@ public sealed partial class InstallerForm
     // determines which release to offer, never whether to connect.
     private sealed record OnlineChoice(LiveRelease? Release, LiveRelease? OtherChannel, LiveTrueDat? Tools, string? HubError, string? ToolsError)
     {
+        public string? InstallerVersion { get; set; }
         public override string ToString() => Release is not null ? $"Package + {Release.Channel}"
             : Tools is not null ? "Package + TrueDat" : "Package (offline)";
     }
@@ -113,12 +114,11 @@ public sealed partial class InstallerForm
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             Trace.TraceWarning("Could not open the MusicBee download page. {0}", ex.Message);
-            InstallerDialog.Inform(this, "Download MusicBee", "Open this address in your browser.",
-                fields: [("Download page", "https://getmusicbee.com/downloads/")]);
+            ShowDownloadAddress("https://getmusicbee.com/downloads/");
         }
     }
 
-    private LiveRelease? ChooseOnlineRelease(IReadOnlyDictionary<ReleaseChannel, LiveRelease> releases)
+    private async Task<LiveRelease?> ChooseOnlineReleaseAsync(IReadOnlyDictionary<ReleaseChannel, LiveRelease> releases)
     {
         if ((_state.InstalledChannel() ?? _options.Channel) is { } channel)
             return releases.TryGetValue(channel, out var current) ? current
@@ -128,7 +128,7 @@ public sealed partial class InstallerForm
         foreach (var id in Enum.GetValues<ReleaseChannel>())
             if (releases.TryGetValue(id, out var release)) choices.Add(id.ToString(), release);
         if (choices.Count == 0) throw new InvalidDataException("No builds are currently published.");
-        var selected = InstallerDialog.Choose(this, "Choose an update channel",
+        var selected = await ChooseInlineAsync("Choose an update channel",
             "We recommend Stable for most users. Preview gets new features earlier. " +
             "Future updates follow the channel you install.",
             choices.Keys.First(), [.. choices.Keys, "Use local files"],
@@ -161,14 +161,15 @@ public sealed partial class InstallerForm
         OnlineChoice? choice = null;
         try
         {
-            // A publishing outage on either site must not hide the other site's updates.
-            if (await OfferInstallerUpdateAsync(token)) { Close(); return; }
-            if (IsDisposed || token.IsCancellationRequested) return;
-            _status.Text = "Checking MBXHub and TrueDat…";
+            // All lookups share the user's consent. The installer never interrupts the comparison.
+            _installerUpdateNote = null;
+            var installerCheck = CheckInstallerOfferAsync(token);
             var hubCheck = LookupAsync("MBXHub", LiveChannelSource.CheckAsync(token));
             var toolCheck = LookupAsync("TrueDat", LiveTrueDat.CheckAsync(token));
-            await Task.WhenAll(hubCheck, toolCheck);
+            await Task.WhenAll(hubCheck, toolCheck, installerCheck);
             if (token.IsCancellationRequested || IsDisposed) return;
+            var (installerVersion, note) = await installerCheck;
+            _installerUpdateNote = note;
             var (channels, hubError) = await hubCheck;
             var (tools, toolsError) = await toolCheck;
             LiveRelease? release = null;
@@ -176,14 +177,15 @@ public sealed partial class InstallerForm
             {
                 try
                 {
-                    release = ChooseOnlineRelease(channels);
+                    release = await ChooseOnlineReleaseAsync(channels);
+                    if (token.IsCancellationRequested || IsDisposed) return;
                     if (release is null) tools = null; // Explicitly chose local files.
                 }
                 catch (InvalidDataException ex) { hubError = ex.Message; }
             }
             if (release is not null || tools is not null || hubError is not null)
                 choice = new OnlineChoice(release, channels?.Values.FirstOrDefault(r => r.Channel != release?.Channel),
-                    tools, hubError, toolsError);
+                    tools, hubError, toolsError) { InstallerVersion = installerVersion };
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex)
@@ -517,8 +519,7 @@ public sealed partial class InstallerForm
             throw new IOException("The installation changed. Check online again before updating.");
         if (plan.Blocker is not null || !plan.HasChanges)
             throw new InvalidOperationException(plan.Blocker ?? "There are no files to update.");
-        bool confirmedSwitch = switchFrom is not null && plan.Warning is null;
-        if (!confirmedSwitch && !InstallerPresenter.CanApplyFromSummary(plan, _state) && !ConfirmReplication(plan))
+        if (!await ApproveReplicationAsync(plan, switchApproved: switchFrom is not null))
             throw new OperationCanceledException("Installation canceled. No files were changed.");
         return plan;
     }

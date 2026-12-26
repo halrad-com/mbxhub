@@ -10,7 +10,7 @@ namespace MBXDist.App;
 public sealed partial class InstallerForm
 {
     // The graph projects the active review. Only the presenter can authorize an apply.
-    private enum Step { Finding, Target, Source, Checking, Incomplete, Current, Review, Saved, Applying, Verifying, Finished, Recovery, Unavailable }
+    private enum Step { Finding, Target, Source, Checking, UpdatingInstaller, Incomplete, Current, Review, Saved, Applying, Verifying, Finished, Recovery, Unavailable }
     private Step _step;
     private bool _playerFound;
     private string? _reopenRoot;
@@ -35,6 +35,7 @@ public sealed partial class InstallerForm
     private readonly LinkLabel _localFiles = Link("Use local files");
     private readonly LinkLabel _online = Link("Check online");
     private readonly LinkLabel _editSelection = Link("Choose components…");
+    private readonly LinkLabel _fileDetails = Link("View file details");
     private readonly LinkLabel _offline = Link("");
     private Func<Task>? _next;
 
@@ -62,9 +63,26 @@ public sealed partial class InstallerForm
         _target.Anchor = AnchorStyles.Left;
         _overview.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _overview.Controls.Add(_heading);
-        _overview.Controls.Add(Line(_target, _changeTarget));
+        _overview.Controls.Add(Line(_target, _runningTarget, _changeTarget));
+        _runningTarget.SelectionChangeCommitted += async (_, _) =>
+        {
+            if (_runningTarget.SelectedItem is DestinationChoice copy)
+            {
+                await SelectMusicBeeAsync(copy.Path);
+                if (!IsDisposed && _runningTarget.Visible && !SameFolder(copy.Path, _presenter.Destination))
+                    SetRunningTargets(true);
+            }
+        };
         _overview.Controls.Add(_steps);
         _overview.Controls.Add(_description);
+        _fileDetails.Margin = new Padding(3, 2, 3, 4);
+        _fileDetails.LinkClicked += (_, _) =>
+        {
+            ShowSettings(false);
+            ShowAdvanced(true);
+            _summary.Focus();
+        };
+        _overview.Controls.Add(_fileDetails);
         _overview.ClientSizeChanged += (_, _) =>
         {
             int width = Math.Max(260, _overview.ClientSize.Width - _overview.Padding.Horizontal - 10);
@@ -72,7 +90,9 @@ public sealed partial class InstallerForm
             _target.MaximumSize = new Size(Math.Max(200, width - _changeTarget.PreferredWidth - 20), 0);
         };
         _advanced.Controls.AddRange([_summary, _inputs, _locations]);
-        body.Controls.AddRange([_advanced, _overview, _copies, header]);
+        AddInstallerOffer();
+        _pages.Controls.AddRange([_advanced, _overview, _copyLocations, _copies, _installerBanner]);
+        body.Controls.AddRange([_pages, header]);
 
         _primary.FlatAppearance.BorderSize = 0;
         _primary.BackColor = SystemInformation.HighContrast ? SystemColors.Highlight : Shade(Color.FromArgb(15, 74, 146), Color.FromArgb(244, 178, 49));
@@ -84,7 +104,7 @@ public sealed partial class InstallerForm
         };
         _offline.Text = _offlinePackage.Text;
         _offline.LinkClicked += (_, _) => GetOfflinePackage();
-        _changeTarget.LinkClicked += async (_, _) => await ChooseTargetAsync();
+        _changeTarget.LinkClicked += async (_, _) => await BrowseMusicBeeAsync();
         _chooseFolder.LinkClicked += async (_, _) => await BrowseMusicBeeAsync();
         _getPlayer.LinkClicked += (_, _) => DownloadMusicBee();
         _localFiles.LinkClicked += async (_, _) => await UseLocalAsync();
@@ -114,17 +134,6 @@ public sealed partial class InstallerForm
         }
         else if (_primary.Visible) _primary.Focus();
         Trace.TraceInformation("Installer view changed to {0}.", open ? "Advanced" : "Overview");
-    }
-
-    private async Task ChooseTargetAsync()
-    {
-        if (_running.Length == 0) { await BrowseMusicBeeAsync(); return; }
-        const string browse = "Choose folder…";
-        var choice = InstallerDialog.Choose(this, "Which copy of MusicBee should receive the files?",
-            "Choose a running copy below or browse for another folder.",
-            "Cancel", [browse, "Cancel"], locations: _running);
-        if (choice == browse) await BrowseMusicBeeAsync();
-        else if (choice is not null && _running.Contains(choice)) await SelectMusicBeeAsync(choice);
     }
 
     private async Task FindPlayerAsync()
@@ -197,6 +206,8 @@ public sealed partial class InstallerForm
         if (IsDisposed) return;
         Trace.TraceInformation("Installer step {0} -> {1}.", _step, step);
         _step = step;
+        _downloadAddress.Visible = false;
+        ShowInstallerOffer(step);
         if (step == Step.Unavailable)
         {
             _inputs.Enabled = _actions.Enabled = _viewSwitch.Enabled = false;
@@ -218,16 +229,22 @@ public sealed partial class InstallerForm
 
         _overview.SuspendLayout();
         _quickActions.SuspendLayout();
-        _target.Text = path.Length == 0 ? "" : (_running.Any(p => SameFolder(p, path)) ? "MusicBee running    " : "Destination    ") + path;
-        _target.Visible = path.Length > 0;
-        _changeTarget.Visible = (source || ready) && InstallerPreferences.OwnedDestination(_state) is null;
+        bool change = (source || ready) && InstallerPreferences.OwnedDestination(_state) is null;
+        bool picker = multiple || change && _running.Any(p => !SameFolder(p, path));
+        SetRunningTargets(picker);
+        _target.Text = picker ? "MusicBee" : path.Length == 0 ? "" :
+            (_running.Any(p => SameFolder(p, path)) ? "MusicBee running    " : "Destination    ") + path;
+        _target.Visible = picker || path.Length > 0;
+        _changeTarget.Visible = change;
+        _changeTarget.Text = picker ? "Browse…" : "Change";
         _getPlayer.Visible = _chooseFolder.Visible = choose;
+        _fileDetails.Visible = ready && _summary.Rows.Count > 0;
         _editSelection.Visible = ready || step == Step.Recovery;
         _editSelection.Text = step is Step.Incomplete or Step.Recovery ? "Review settings…" : "Choose components…";
         _localFiles.Visible = online && (source || (ready || step == Step.Recovery) && (IsOnline || peer));
         _online.Visible = online && (step == Step.Review || (step is Step.Current or Step.Incomplete or Step.Recovery) && !IsOnline);
         _online.Text = IsOnline ? "Check online again" : "Check online";
-        _offline.Visible = choose || source || step is Step.Current or Step.Incomplete;
+        _offline.Visible = choose || source || step is Step.Current or Step.Incomplete || step == Step.Review && _installerBanner.Visible;
         _next = null;
         void Action(string text, Func<Task> next)
         {
@@ -241,6 +258,7 @@ public sealed partial class InstallerForm
             Step.Target => multiple ? "Choose a running MusicBee" : "Find MusicBee",
             Step.Source => hub is null ? "Install MBXHub" : "Check for updates",
             Step.Checking => "Checking available versions…",
+            Step.UpdatingInstaller => "Updating MBXDist…",
             Step.Incomplete => "Some files couldn’t be checked",
             Step.Current => "Up to date for this source",
             Step.Review => fresh ? "Review your installation" : "Review updates",
@@ -259,12 +277,15 @@ public sealed partial class InstallerForm
             case Step.Target:
                 detail = multiple ? "Select the copy you want to use." :
                     "Start MusicBee and check again, or choose the folder containing MusicBee.exe.";
-                if (multiple) Action("Choose MusicBee…", ChooseTargetAsync);
+                if (multiple) Action("Choose MusicBee…", OpenRunningTargetsAsync);
                 else Action("Check again", FindPlayerAsync);
                 break;
             case Step.Source:
                 detail = installed + $"Check {check} online, or compare the files in a local package.\nYou’ll review changes before anything is installed.";
                 Action("Check online", CheckOnlineAsync);
+                break;
+            case Step.UpdatingInstaller:
+                detail = "The installer will restart and check for updates again. MusicBee will stay open.";
                 break;
             case Step.Checking:
                 detail = "Comparing available files with this installation. No files will change during the check.";
@@ -415,7 +436,7 @@ public sealed partial class InstallerForm
                 _ => (new[] { "MusicBee", "Check", "Review", action, "Verify" }, step switch
                 {
                     Step.Finding or Step.Target => 0,
-                    Step.Source or Step.Checking or Step.Incomplete => 1,
+                    Step.Source or Step.Checking or Step.UpdatingInstaller or Step.Incomplete => 1,
                     Step.Review => 2,
                     Step.Applying => 3,
                     _ => 5

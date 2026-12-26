@@ -3,6 +3,7 @@ using System.Net;
 using System.Windows.Forms;
 using MBXDist.Core.Model;
 using MBXDist.Core.Net;
+using MBXDist.Core.Verify;
 
 namespace MBXDist.App;
 
@@ -770,12 +771,31 @@ public sealed partial class InstallerForm
         return omissions;
     }
 
-    // Finishing a pending record shows the same review without the hint that points back to Finish update.
-    private bool ConfirmReplication(ReplicationPlan plan, bool finishing = false)
+    // Only an explicit trust decision or retiring saved work interrupts the main review.
+    // Rejected sources, signature failures and other blockers never reach an approval button.
+    private async Task<bool> ApproveReplicationAsync(ReplicationPlan plan, bool finishing = false, bool switchApproved = false)
     {
+        if (plan.Blocker is not null) { _status.Text = plan.Blocker; return false; }
+        var selected = plan.Items.Where(item => item.Selected).ToArray();
+        bool replacing = !finishing && _state.Replication?.Pending == true;
+        string? risk = null;
+        if (finishing)
+            risk = "MBXDist is running as administrator. Check the saved source and destinations before continuing.";
+        else if (plan.Source is PeerSource remote && (remote.Hub.Conflict ||
+            _state.Replication?.HubId != remote.Hub.HubId || _state.Replication?.HubAddress != remote.Hub.Address))
+            risk = "Check the Hub name and address before accepting files from this computer.";
+        else if (selected.Any(item => item.Action != "Up to date" && plan.Intent.FromPackage(item.Id)
+            && _listing.IsSigned(item.Id) && item.Signature != SignatureState.Halrad))
+            risk = "A local file normally signed by HALRAD has no verified HALRAD signature. Continue only if you trust this source.";
+        else if (selected.Any(item => item.Action.StartsWith("Replace", StringComparison.Ordinal)
+            || item.Action.StartsWith("Downgrade", StringComparison.Ordinal)))
+            risk = "The selected files may replace a different copy of the same build or a newer version.";
+
+        if (!replacing && risk is null && plan.Warning is null &&
+            (switchApproved || InstallerPresenter.CanApplyFromSummary(plan, _state))) return true;
+
         var source = plan.Source is PeerSource peer ? $"{peer.Hub.Name} ({Address(peer.Hub)})"
             : plan.Intent.PackageRoles is not null ? plan.Intent.Name : plan.Intent.Folder ?? plan.Intent.Name;
-        var selected = plan.Items.Where(item => item.Selected).ToArray();
         var folders = selected.Select(item => plan.Intent.FolderFor(item.Id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var grid = FileGrid("Files selected for installation");
         void Column(string title, int weight) => grid.Columns.Add(new DataGridViewTextBoxColumn
@@ -806,13 +826,18 @@ public sealed partial class InstallerForm
 
         string message = plan.Source is PeerSource ? InstallerPresenter.PeerSignatureNote : "";
         string? warning = plan.Warning;
-        if (!finishing && _state.Replication?.Pending == true)
-            warning = (warning is null ? "" : warning + "\n\n") +
-                "To keep the saved update, choose Cancel, then Finish update.";
+        if (risk is not null) warning = warning is null ? risk : risk + "\n\n" + warning;
+        (string Label, string Value)[] fields = [("Source", source),
+            ("Destination", folders.Length == 1 ? folders[0] : "See each file below")];
         bool install = selected.Any(item => item.Installed == "Absent");
-        return InstallerDialog.Confirm(this, finishing ? "Finish the saved update?" : "Review the selected files", message,
-            finishing ? "Finish update" : install ? "Install files" : "Update files", details: grid,
-            fields: [("Source", source), ("Destination", folders.Length == 1 ? folders[0] : "See each file below")],
-            warning: warning);
+        string action = finishing ? "Finish update" : install ? "Install files" : "Update files";
+        if (replacing)
+            return InstallerDialog.Confirm(this, "Replace the saved update?", message,
+                "Replace saved update", "Keep saved update", grid, fields, warning);
+        if (risk is not null)
+            return InstallerDialog.Confirm(this, "Check the source before continuing", message, action,
+                details: grid, fields: fields, warning: warning);
+        return await ConfirmInlineAsync("Review the selected files", message, action,
+            fields: fields, warning: warning, details: grid);
     }
 }

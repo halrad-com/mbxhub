@@ -200,6 +200,7 @@ public sealed partial class InstallerForm : Form
         footer.Controls.Add(_preferenceError);
         footer.Controls.Add(_restartResult);
         footer.Controls.Add(_status);
+        footer.Controls.Add(_downloadAddress);
         footer.Controls.Add(_actions);
         AddBootstrap(header, body, footer);
         Controls.Add(body);
@@ -261,9 +262,10 @@ public sealed partial class InstallerForm : Form
         {
             if (!_presenter.Busy) return;
             e.Cancel = true;
+            if (_decision?.TrySetResult(null) == true) return;
             _status.Text = "Wait for the current file operation to finish before closing.";
         };
-        FormClosed += (_, _) => { CancelScan(); CancelReview(); };
+        FormClosed += (_, _) => { _decision?.TrySetResult(null); CancelScan(); CancelReview(); };
         Shown += async (_, _) =>
         {
             try
@@ -499,8 +501,9 @@ public sealed partial class InstallerForm : Form
 
         var warnings = disk.Duplicates.Select(SourceComponent.FileNameFor).ToList();
         _copies.Visible = warnings.Count > 0 || disk.Incomplete;
-        _copies.Text = (warnings.Count > 0 ? $"Warning — multiple copies of {string.Join(", ", warnings)}. " : "")
-            + (disk.Incomplete ? "Some folders could not be checked. " : "") + "Show locations…";
+        _copyWarning = (warnings.Count > 0 ? $"Warning — multiple copies of {string.Join(", ", warnings)}. " : "")
+            + (disk.Incomplete ? "Some folders could not be checked. " : "");
+        HideCopies();
         if (_loaded && (folders != _folders || suggested)) RememberSelection();
     }
 
@@ -526,8 +529,18 @@ public sealed partial class InstallerForm : Form
             .Max(path => TextRenderer.MeasureText(path, Font).Width + 32));
     }
 
+    private string _copyWarning = "";
+
+    private void HideCopies()
+    {
+        _copyLocations.Visible = false;
+        if (_copyLocations.Controls.Count > 0) _copyLocations.Controls[0].Dispose();
+        _copies.Text = _copyWarning + "Show locations";
+    }
+
     private void ShowCopies()
     {
+        if (_copyLocations.Visible) { HideCopies(); return; }
         var grid = FileGrid("Files and install locations");
         foreach (var (name, weight) in new[] { ("File", 21), ("Found in", 29), ("Version", 21), ("Install to", 29) })
             grid.Columns.Add(new DataGridViewTextBoxColumn
@@ -545,9 +558,10 @@ public sealed partial class InstallerForm : Form
                 grid.Rows.Add(file, copy.Folder, copy.Version, SameFolder(copy.Folder, target) ? "Same folder" : target);
         }
         grid.CurrentCell = null;
-        InstallerDialog.Inform(this, "Files found on disk",
-            "Updates go to the selected install folders. Other copies stay in place.", grid,
-            warning: _disk.Incomplete ? "Some folders were inaccessible or the scan reached its folder limit." : null);
+        _copyLocations.Controls.Add(grid);
+        _copyLocations.Height = Math.Min(LogicalToDeviceUnits(170), Math.Max(Font.Height * 5, _pages.Height / 3));
+        _copyLocations.Visible = true;
+        _copies.Text = _copyWarning + "Hide locations";
     }
 
     private async Task ReadStateAsync()
@@ -576,6 +590,7 @@ public sealed partial class InstallerForm : Form
 
     private void CancelReview()
     {
+        if (_copyLocations.Controls.Count > 0 && !IsDisposed) HideCopies();
         _reviewCancellation?.Cancel();
         _reviewCancellation?.Dispose();
         _reviewCancellation = null;
@@ -715,24 +730,24 @@ public sealed partial class InstallerForm : Form
         ReplicationState? reviewed = null;
         OnlineChoice? channelChoice = null;
         bool resumingSwitch = operation == Operation.Resume && _state.PendingSwitch;
-        if (_presenter.Busy) return;
+        if (_presenter.Busy || _decision is not null) return;
         if (operation == Operation.Apply)
         {
             if (published is null && local is null && online is null) return;
-            if (local is not null && !InstallerPresenter.CanApplyFromSummary(local, _state)
-                && !ConfirmReplication(local)) return;
+            if (local is not null && !await ApproveReplicationAsync(local)) return;
             if (published is not null && _state.Replication is { } previous)
             {
                 string current = previous.Components.FirstOrDefault(c => c.Id == "hub")?.ProductVersion
                     ?? published.InstalledVersion ?? "Unknown";
-                if (!InstallerDialog.Confirm(this, $"Switch to {published.Request.Channel}?",
+                if (!await ConfirmInlineAsync($"Switch to {published.Request.Channel}?",
                     "This channel will replace your saved local source.", "Switch channel",
                     fields: [("Current source", previous.Name), ("Current build", current),
                         ("New build", $"{published.Request.Channel} v{published.TargetVersion}"),
                         ("Destination", published.Request.Destination)],
                     warning: "The published build may be older than the installed build.")) return;
             }
-            if (!_presenter.TryBeginApply()) return;
+            if (IsDisposed || !ReferenceEquals(local, _replication) || !ReferenceEquals(published, _plan) ||
+                !ReferenceEquals(online, _onlineReview) || !_presenter.TryBeginApply()) return;
         }
         else if (operation == Operation.ChangeChannel)
         {
@@ -750,7 +765,7 @@ public sealed partial class InstallerForm : Form
                     try
                     {
                         var pending = _service.ReviewPending(_config);
-                        if (!ConfirmReplication(pending, finishing: true)) return;
+                        if (!await ApproveReplicationAsync(pending, finishing: true)) return;
                         reviewed = pending.Intent;
                     }
                     catch (Exception ex) { _status.Text = ex.Message; return; }
@@ -792,6 +807,7 @@ public sealed partial class InstallerForm : Form
         string? recoveryWarning = null;
         bool verified = false;
         bool resumeFailed = false;
+        bool canceledReview = false;
         try
         {
             var progress = new Progress<InstallProgress>(p => { if (_presenter.Busy) _status.Text = p.Message; });
@@ -835,6 +851,7 @@ public sealed partial class InstallerForm : Form
             _status.Text = ex.Message;
             if (operation == Operation.ChangeChannel)
                 System.Diagnostics.Trace.TraceInformation("Channel change stopped. {0}", ex.Message);
+            canceledReview = online is not null && ex is OperationCanceledException;
             resumeFailed = operation == Operation.Resume;
             if (resumeFailed) System.Diagnostics.Trace.TraceWarning("Finish update failed. {0}", ex.Message);
         }
@@ -882,7 +899,7 @@ public sealed partial class InstallerForm : Form
                 await ChangeSourceAsync();
                 if (IsDisposed) return;
             }
-            if (operation == Operation.ChangeChannel && !refreshLocal && !PendingHeld)
+            if ((canceledReview || operation == Operation.ChangeChannel) && !refreshLocal && !PendingHeld)
             {
                 if (!staleOffer) await ReviewAsync();
                 if (!IsDisposed && !_presenter.Busy) _status.Text = operationText;
