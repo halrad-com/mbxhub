@@ -9,7 +9,7 @@ namespace MBXDist.App;
 internal static class MusicBeeRestart
 {
     internal static async Task<DistributionResult> FinishAsync(Form owner, string destination,
-        DistributionResult pending, Func<Task<DistributionResult>> finish, Action<string> status,
+        DistributionResult pending, string updating, Func<Task<DistributionResult>> finish, Action<string> status,
         Action<string?, string> restartResult)
     {
         var plugins = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
@@ -23,12 +23,13 @@ internal static class MusicBeeRestart
         if (player is null && shell is null) return pending;
 
         var restart = player is not null;
-        var message = (restart
-            ? "MBXDist will close MusicBee and its Shell, finish the update, then reopen MusicBee."
-            : "MBXDist will close the Shell and finish the update. MusicBee will stay closed.")
-            + $"\n\n{pending.Text}\n\n{root}";
-        if (!InstallerDialog.Confirm(owner, restart ? "Restart MusicBee now?" : "Close MBXHub Shell now?",
-            message, restart ? "Restart now" : "Close Shell and update", "Later"))
+        var closing = !restart ? "MBXHub Shell" : shell is null ? "MusicBee" : "MusicBee and MBXHub Shell";
+        var message = restart ? "MusicBee will reopen after the update." : "MusicBee will stay closed.";
+        if (!InstallerDialog.Confirm(owner,
+            restart ? "Restart MusicBee to finish updating?" : "Close MBXHub Shell to finish updating?",
+            message + " Choose Later to finish the next time you open MBXDist.",
+            restart ? "Restart and update" : "Close Shell and update", "Later",
+            fields: [("Location", root), ("Updating", updating), ("Status", pending.Text), ("Will close", closing)]))
         {
             Trace.TraceInformation("Restart deferred for {0}.", root);
             return pending with { Text = pending.Text + " Choose Finish update when you’re ready." };
@@ -36,7 +37,7 @@ internal static class MusicBeeRestart
 
         // Do not stop a newly launched process that was not covered by the prompt.
         bool reopen = player is not null && !player.HasExited;
-        status("Closing MBXHub Shell and MusicBee…");
+        status($"Closing {closing}…");
         if (shell is not null && !await CloseAsync(shell, true))
             return pending with { Text = "The update is saved. Quit MBXHub Shell from the tray, then finish the update." };
         if (reopen && !await CloseAsync(player!, false))

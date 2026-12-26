@@ -29,11 +29,11 @@ public sealed partial class InstallerForm
             if (check.Status != SelfUpdateStatus.Available || check.LatestVersion is not { } latest)
                 return false;
 
-            const string update = "Update MBXDist", keep = "Continue";
+            const string update = "Update MBXDist", keep = "Keep current version";
             var offline = $"Get offline package ({UpdateSources.Current.OfflineChannel})";
-            var answer = InstallerDialog.Choose(this, $"Update MBXDist from {AppInfo.Version} to {latest}?",
-                "Updating restarts only the installer. It will then check for MBXHub and TrueDat updates. " +
-                "Choose Continue to check with this version instead.", keep, update, offline, keep);
+            var answer = InstallerDialog.Choose(this, "Update the installer?",
+                "Updating restarts only MBXDist. Either version can check for MBXHub and TrueDat updates.",
+                keep, [update, offline, keep], fields: [("Current version", AppInfo.Version), ("Available version", latest)]);
             if (answer != update)
             {
                 if (answer == offline) GetOfflinePackage();

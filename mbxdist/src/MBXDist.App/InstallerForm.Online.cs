@@ -66,13 +66,14 @@ public sealed partial class InstallerForm
             throw new InvalidOperationException($"Cannot confirm {target} matches or exceeds the installed Hub and Shell. Keeping {current}.");
 
         bool same = changes.All(change => change == BuildChange.Identical);
-        var message = $"Installed    {installed}\n{target}    {release.Label}\n{destination}\n\n" +
-            (same ? "This build is already installed. No files will be downloaded."
-                  : "MBXDist will update Hub and Shell and check Cast and Go in the bundle.") +
-            $"\nFuture online updates will follow {target}." +
-            (target == ReleaseChannel.Preview ? " You can return when Stable catches up to your installed build." : "");
+        var message = same
+            ? $"You already have this build. Only your update channel will change to {target}."
+            : $"MBXDist will update Hub and Shell, then check Cast and Go in the bundle. Future updates will follow {target}.";
         if (!InstallerDialog.Confirm(this, $"Switch from {current} to {target}?", message,
-            same ? $"Switch to {target}" : $"Update to {target}", $"Stay on {current}"))
+            same ? $"Switch to {target}" : $"Update to {target}", $"Stay on {current}",
+            fields: [("Installed", installed), (target.ToString(), release.Label), ("Destination", destination)],
+            warning: target == ReleaseChannel.Preview
+                ? "You can return to Stable when it offers the same build or a newer one." : null))
             throw new OperationCanceledException($"Kept {current}. No files were changed.");
 
         var choice = new OnlineChoice(release, releases.GetValueOrDefault(current),
@@ -112,7 +113,8 @@ public sealed partial class InstallerForm
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             Trace.TraceWarning("Could not open the MusicBee download page. {0}", ex.Message);
-            InstallerDialog.Inform(this, "Download MusicBee", "Open https://getmusicbee.com/downloads/ in your browser.");
+            InstallerDialog.Inform(this, "Download MusicBee", "Open this address in your browser.",
+                fields: [("Download page", "https://getmusicbee.com/downloads/")]);
         }
     }
 
@@ -126,11 +128,11 @@ public sealed partial class InstallerForm
         foreach (var id in Enum.GetValues<ReleaseChannel>())
             if (releases.TryGetValue(id, out var release)) choices.Add(id.ToString(), release);
         if (choices.Count == 0) throw new InvalidDataException("No builds are currently published.");
-        var versions = string.Join("\n", choices.Select(c => $"{c.Key}    {c.Value.Label}"));
-        var selected = InstallerDialog.Choose(this, "Which updates do you want for this installation?",
-            "Stable is recommended for most users. Preview gets new features earlier. " +
-            $"Future online updates will stay on the channel you install.\n\n{versions}",
-            choices.Keys.First(), [.. choices.Keys, "Use local files"]);
+        var selected = InstallerDialog.Choose(this, "Choose an update channel",
+            "We recommend Stable for most users. Preview gets new features earlier. " +
+            "Future updates follow the channel you install.",
+            choices.Keys.First(), [.. choices.Keys, "Use local files"],
+            fields: choices.Select(c => (c.Key, c.Value.Label)).ToArray());
         return selected is null ? null : choices.GetValueOrDefault(selected);
     }
 

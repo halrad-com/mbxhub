@@ -120,8 +120,9 @@ public sealed partial class InstallerForm
     {
         if (_running.Length == 0) { await BrowseMusicBeeAsync(); return; }
         const string browse = "Choose folder…";
-        var choice = InstallerDialog.Choose(this, "Choose MusicBee", "Select the running copy to use or choose another folder.",
-            "Cancel", [.. _running, browse, "Cancel"]);
+        var choice = InstallerDialog.Choose(this, "Which copy of MusicBee should receive the files?",
+            "Choose a running copy below or browse for another folder.",
+            "Cancel", [browse, "Cancel"], locations: _running);
         if (choice == browse) await BrowseMusicBeeAsync();
         else if (choice is not null && _running.Contains(choice)) await SelectMusicBeeAsync(choice);
     }

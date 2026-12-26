@@ -50,7 +50,12 @@ internal sealed class FileViewer : Form
         _files.SelectedIndexChanged += async (_, _) => await ShowSelectedAsync();
         _show.Click += (_, _) => ShowInFolder();
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
-        Load += (_, _) => _split.SplitterDistance = Math.Clamp(_split.Width * 3 / 10, _split.Panel1MinSize, _split.Width - _split.Panel2MinSize - _split.SplitterWidth);
+        Load += (_, _) =>
+        {
+            InstallerDialog.CenterOver(this, Owner);
+            _split.SplitterDistance = Math.Clamp(_split.Width * 3 / 10, _split.Panel1MinSize,
+                _split.Width - _split.Panel2MinSize - _split.SplitterWidth);
+        };
     }
 
     public void ShowFiles(IEnumerable<Entry> files, string selected)

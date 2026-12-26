@@ -528,25 +528,26 @@ public sealed partial class InstallerForm : Form
 
     private void ShowCopies()
     {
-        var text = new System.Text.StringBuilder();
+        var grid = FileGrid("Files and install locations");
+        foreach (var (name, weight) in new[] { ("File", 21), ("Found in", 29), ("Version", 21), ("Install to", 29) })
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = name, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable
+            });
         foreach (var id in SourceComponent.FolderIds)
         {
             var copies = _disk.Copies(id);
             if (copies.Count == 0) continue;
             var target = TargetLabel(id);
-            text.AppendLine(SourceComponent.FileNameFor(id) + (copies.Count > 1 ? $"   ({copies.Count} copies)" : ""));
-            text.AppendLine($"  Install to   {target}");
+            string file = SourceComponent.FileNameFor(id);
+            if (copies.Count > 1) file += $"\n{copies.Count} copies";
             foreach (var copy in copies)
-                text.AppendLine($"  {copy.Folder}   {copy.Version}" + (SameFolder(copy.Folder, target) ? "   • destination" : ""));
-            text.AppendLine();
+                grid.Rows.Add(file, copy.Folder, copy.Version, SameFolder(copy.Folder, target) ? "Same folder" : target);
         }
-        if (_disk.Incomplete) text.AppendLine("The scan skipped inaccessible folders or reached its folder limit.");
-        InstallerDialog.Inform(this, "Files found on disk", "", new TextBox
-        {
-            AccessibleName = "Files and install locations", Multiline = true, ReadOnly = true,
-            WordWrap = false, ScrollBars = ScrollBars.Both, BackColor = SystemColors.Window,
-            ForeColor = SystemColors.WindowText, BorderStyle = BorderStyle.None, Text = text.ToString()
-        });
+        grid.CurrentCell = null;
+        InstallerDialog.Inform(this, "Files found on disk",
+            "Updates go to the selected install folders. Other copies stay in place.", grid,
+            warning: _disk.Incomplete ? "Some folders were inaccessible or the scan reached its folder limit." : null);
     }
 
     private async Task ReadStateAsync()
@@ -669,6 +670,7 @@ public sealed partial class InstallerForm : Form
     {
         var destination = published?.Request.Destination ?? intent?.Destination;
         if (destination is null) return pending;
+        string updating = "MBXHub + Shell";
         if (published is null)
         {
             var staged = new StateStore(_config).Load().Replication;
@@ -677,6 +679,7 @@ public sealed partial class InstallerForm : Form
             if (!staged.WaitingFiles().Any(f => f.Id is ("hub" or "shell" or "cast" or "go")
                 && SameFolder(staged.FolderFor(f.Id), destination)))
                 return pending with { Text = pending.Text + " Close the app using those files and choose Finish update." };
+            updating = ComponentNames(staged.WaitingFiles().Select(file => file.Id));
         }
 
         // A published apply journals a new state fingerprint. Replan the same channel and version.
@@ -700,7 +703,7 @@ public sealed partial class InstallerForm : Form
                 : await _service.ResumeReplicationAsync(_config, progress);
         });
 
-        return await MusicBeeRestart.FinishAsync(this, destination, pending, Finish, text => _status.Text = text,
+        return await MusicBeeRestart.FinishAsync(this, destination, pending, updating, Finish, text => _status.Text = text,
             (root, note) => { _reopenRoot = root; _restartNote = note; });
     }
 
@@ -718,9 +721,17 @@ public sealed partial class InstallerForm : Form
             if (published is null && local is null && online is null) return;
             if (local is not null && !InstallerPresenter.CanApplyFromSummary(local, _state)
                 && !ConfirmReplication(local)) return;
-            if (published is not null && _state.Replication is { } previous &&
-                !InstallerDialog.Confirm(this, "Switch to a published channel?",
-                    InstallerPresenter.PublishedSwitchNotice(previous, published), "Switch channel")) return;
+            if (published is not null && _state.Replication is { } previous)
+            {
+                string current = previous.Components.FirstOrDefault(c => c.Id == "hub")?.ProductVersion
+                    ?? published.InstalledVersion ?? "Unknown";
+                if (!InstallerDialog.Confirm(this, $"Switch to {published.Request.Channel}?",
+                    "This channel will replace your saved local source.", "Switch channel",
+                    fields: [("Current source", previous.Name), ("Current build", current),
+                        ("New build", $"{published.Request.Channel} v{published.TargetVersion}"),
+                        ("Destination", published.Request.Destination)],
+                    warning: "The published build may be older than the installed build.")) return;
+            }
             if (!_presenter.TryBeginApply()) return;
         }
         else if (operation == Operation.ChangeChannel)
@@ -752,11 +763,10 @@ public sealed partial class InstallerForm : Form
                 {
                     if (!saved.Pending) return;
                     var problem = _service.DiscardPairWarning(saved);
-                    var warning = problem is null ? "" :
-                        $"\n\n{problem} Choose Keep update to leave Finish update available.";
                     if (!InstallerDialog.Confirm(this, "Discard the saved update?",
-                        $"Destination    {saved.Destination}\n\nInstalled files will stay in place.{warning}",
-                        "Discard update", "Keep update")) return;
+                        "Installed files will stay in place. Choose Keep update to finish later.",
+                        "Discard update", "Keep update", fields: [("Destination", saved.Destination),
+                            ("Saved update", DistributionService.PendingSummary(saved))], warning: problem)) return;
                 }
                 if (!_presenter.TryBeginOperation()) return;
             }

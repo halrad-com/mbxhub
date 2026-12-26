@@ -775,32 +775,44 @@ public sealed partial class InstallerForm
     {
         var source = plan.Source is PeerSource peer ? $"{peer.Hub.Name} ({Address(peer.Hub)})"
             : plan.Intent.PackageRoles is not null ? plan.Intent.Name : plan.Intent.Folder ?? plan.Intent.Name;
+        var selected = plan.Items.Where(item => item.Selected).ToArray();
+        var folders = selected.Select(item => plan.Intent.FolderFor(item.Id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var grid = FileGrid("Files selected for installation");
-        foreach (var (name, weight) in new[] { ("File and destination", 30), ("Source", 21),
-            ("Installed", 19), ("Action", 14), ("Signature", 16) })
-            grid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                HeaderText = name, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable
-            });
-
-        foreach (var item in plan.Items.Where(item => item.Selected))
+        void Column(string title, int weight) => grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            HeaderText = title, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable
+        });
+        Column("File", 22);
+        if (folders.Length > 1) Column("Destination", 27);
+        Column("Installed", 19);
+        Column("Available", 21);
+        Column("Action", 15);
+        Column("Signature", 18);
+        foreach (var item in selected)
         {
             string file = SourceComponent.FileNameFor(item.Id);
             string folder = plan.Intent.FolderFor(item.Id);
             string origin = plan.Intent.PackageRoles is null ? "" : plan.Intent.FromPackage(item.Id) ? "Package\n" : "Online\n";
-            string action = item.Action.Replace(" (locked)", "\nRestart needed", StringComparison.Ordinal);
-            int index = grid.Rows.Add($"{file}\n{folder}", origin + BuildLabel(item.Offered),
-                BuildLabel(item.Installed), action, InstallerPresenter.SignatureLabel(item.Signature) ?? "Not checked yet");
+            var cells = new List<object> { file };
+            if (folders.Length > 1) cells.Add(folder);
+            cells.Add(item.Installed == "Absent" ? "Not installed" : BuildLabel(item.Installed));
+            cells.Add(origin + BuildLabel(item.Offered));
+            cells.Add(item.Action.Replace(" (locked)", "\nRestart needed", StringComparison.Ordinal));
+            cells.Add(InstallerPresenter.SignatureLabel(item.Signature) ?? "Not checked yet");
+            int index = grid.Rows.Add(cells.ToArray());
             grid.Rows[index].Cells[0].ToolTipText = Path.Combine(folder, file);
         }
         grid.CurrentCell = null;
 
-        string message = $"Source    {source}";
-        if (plan.Source is PeerSource) message += "\n\n" + InstallerPresenter.PeerSignatureNote;
-        if (plan.Warning is not null) message += "\n\n" + plan.Warning;
+        string message = plan.Source is PeerSource ? InstallerPresenter.PeerSignatureNote : "";
+        string? warning = plan.Warning;
         if (!finishing && _state.Replication?.Pending == true)
-            message += "\n\nTo finish the saved build instead, choose Cancel and click Finish update.";
-        return InstallerDialog.Confirm(this, "Review the selected files", message,
-            finishing ? "Finish update" : "Install files", details: grid);
+            warning = (warning is null ? "" : warning + "\n\n") +
+                "To keep the saved update, choose Cancel, then Finish update.";
+        bool install = selected.Any(item => item.Installed == "Absent");
+        return InstallerDialog.Confirm(this, finishing ? "Finish the saved update?" : "Review the selected files", message,
+            finishing ? "Finish update" : install ? "Install files" : "Update files", details: grid,
+            fields: [("Source", source), ("Destination", folders.Length == 1 ? folders[0] : "See each file below")],
+            warning: warning);
     }
 }
