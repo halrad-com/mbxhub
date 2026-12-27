@@ -32,9 +32,9 @@ Build the components in any order. Keep the HALRAD LLC token connected, approve 
 | `truedat` | Run `build-truedat.cmd`, then `dist\sign.cmd`. Run `dist\sign-essentia.cmd` only for a new extractor build. |
 | `mbxhub\mbxdist` | Reuse the signed installer, or run `build-mbxdist.cmd` and `sign.cmd` to sign the **inner** `bin\publish\mbxdist.exe`. |
 
-1. Run [publish.cmd](publish.cmd) in `mbxhub\mbxdist`. It stages the signed installer, [package.cmd](packaging/package.cmd), [MBXDIST.lst](packaging/MBXDIST.lst) and [MBXDIST.sfx.txt](packaging/MBXDIST.sfx.txt) in `S:\YYMM`. Set `MBXDIST_STAGE_ROOT` to change the parent folder. Rerun after a month change or a template edit.
+1. Run [publish.cmd](publish.cmd) in `mbxhub\mbxdist`. It stages the signed installer, [README.txt](README.txt), [package.cmd](packaging/package.cmd), [MBXDIST.lst](packaging/MBXDIST.lst) and [MBXDIST.sfx.txt](packaging/MBXDIST.sfx.txt) in `S:\YYMM`. Set `MBXDIST_STAGE_ROOT` to change the parent folder. Run it again when the month changes or you edit the README or packaging templates.
 2. Refresh the three folders beside the installer from `MBX\restfulbee\publish`, `truedat\dist\truedat` and `truedat\dist\diffycat`. WinRAR includes everything in those folders.
-3. Run **`package.cmd` once in the monthly folder**. It builds the **outer** EXE locally, signs it with SHA-256, gets a Sectigo timestamp and verifies the signature. It checks the staged copy's SHA-256 before giving it the final name. It then builds a ZIP of the same name from the installer and the three folders. Look for `Created` twice and save both printed hashes.
+3. Run **`package.cmd` once in the monthly folder**. It builds the **outer** EXE locally, signs it with SHA-256, gets a Sectigo timestamp and verifies the signature. It checks the staged copy's SHA-256 before giving it the final name. It then builds a ZIP with the same base name. Both archives include `README.txt` beside `mbxdist.exe` and the three folders. Look for `Created` twice and save both printed hashes.
 
 The filename uses the local packaging month and the product version of `publish\mb_MBXHub.dll` before `+`.
 
