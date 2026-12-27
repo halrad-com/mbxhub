@@ -153,6 +153,14 @@ public sealed partial class InstallerForm : Form
         // Keep the existing cell indexes for folder, peer and pending reviews.
         _summary.Columns[4].DisplayIndex = 2;
         _summary.Columns[4].Visible = false;
+        _summary.CellFormatting += (_, e) =>
+        {
+            if (e.ColumnIndex == 0 && e.RowIndex >= 0 && _summary.Rows[e.RowIndex].Tag is "go")
+            {
+                e.Value = "GO";
+                e.FormattingApplied = true;
+            }
+        };
         _inputs.Visible = false;
         _sources.Items.AddRange([InstallerPresenter.Peer, InstallerPresenter.Internal]);
         Row(Line(new Label { Text = "&Source", AutoSize = true, Margin = new Padding(3, 7, 8, 3) }, _sources,
@@ -369,10 +377,16 @@ public sealed partial class InstallerForm : Form
             extra = _summary.ColumnHeadersHeight + _summary.Rows.GetRowsHeight(DataGridViewElementStates.Visible) + 4 - _summary.Height;
         else return;
         if (extra < 0 && _fitted is { } last && Size != last) return;
+        AdjustWindowHeight(extra);
+        _fitted = Size;
+    }
+
+    private void AdjustWindowHeight(int extra)
+    {
         var area = Screen.FromControl(this).WorkingArea;
         int height = Math.Min(Height + extra, area.Height);
-        SetBounds(Left, Math.Max(area.Top, Math.Min(Top, area.Bottom - height)), Width, height);
-        _fitted = Size;
+        if (height == Height) return;
+        SetBounds(Left, Math.Clamp(Top, area.Top, area.Bottom - height), Width, height);
     }
 
     private static bool SameFolder(string? a, string? b) =>

@@ -114,7 +114,33 @@ public sealed partial class InstallerForm
         _actions.EnabledChanged += (_, _) => _quickActions.Enabled = _changeTarget.Enabled = _restartResult.Enabled = _actions.Enabled;
         _restartResult.LinkClicked += async (_, _) => await ReopenAsync();
         footer.Controls.Add(_quickActions);
+        Shown += (_, _) => QueueOverviewFit();
+        DpiChanged += (_, _) => QueueOverviewFit();
+        _overview.VisibleChanged += (_, _) => QueueOverviewFit();
+        footer.SizeChanged += (_, _) => QueueOverviewFit();
+        ResizeBegin += (_, _) => _resizing = true;
+        ResizeEnd += (_, _) => _resizing = false;
         ShowStep(Step.Finding);
+    }
+
+    private bool _resizing;
+    private bool _overviewFitQueued;
+
+    // Let the status, actions and results wrap before measuring the space left for Overview.
+    private void QueueOverviewFit()
+    {
+        if (_overviewFitQueued || _resizing || !IsHandleCreated || !_overview.Visible || Disposing || IsDisposed) return;
+        _overviewFitQueued = true;
+        BeginInvoke(new Action(() =>
+        {
+            _overviewFitQueued = false;
+            if (Disposing || IsDisposed || _resizing || !_overview.Visible || WindowState != FormWindowState.Normal) return;
+
+            // Count any warnings above the overview, even when scrolled. Only grow, so
+            // removing the scrollbar or showing a shorter step cannot shrink the window.
+            int extra = _overview.Bottom - _pages.AutoScrollPosition.Y - _pages.ClientSize.Height;
+            if (extra > 0) AdjustWindowHeight(extra + LogicalToDeviceUnits(6));
+        }));
     }
 
     private void ShowAdvanced(bool open, bool settings = false)
@@ -320,6 +346,7 @@ public sealed partial class InstallerForm
         _primary.Visible = _next is not null;
         _quickActions.ResumeLayout();
         _overview.ResumeLayout();
+        QueueOverviewFit();
     }
 
     private string InstalledSummary(ReplicationState intent, bool resume)
