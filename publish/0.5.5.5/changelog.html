@@ -199,14 +199,50 @@
                     <ul>
                         <li>Open any track to see related recordings, similar songs, lyrics, credits, the album, sound and file. Click a title to open its Track Info.</li>
                         <li>MBXGO lists recordings the catalog links to the song under <strong>Versions you own</strong>. Other title matches appear under <strong>Names like this song</strong>.</li>
+                        <li>The new <strong>Discogs</strong> tab shows who played and worked on the song and album, where it was made, its notes and runout numbers, and who the artist is. Build Discogs under Status &rarr; Programs &rarr; MBXGO first.</li>
+                        <li>The new <strong>Wikidata</strong> tab shows when and where an artist was born or formed, who wrote the song, when the album came out, and links to the Wikipedia article. Press <strong>Fetch from Wikidata</strong> on the tab to get it. This uses the internet.</li>
+                        <li>Keep a web address of your own for an artist, on Track Info or with <code>mbxgo link &lt;artist&gt; &lt;address&gt;</code>. It shows on every song of theirs, with a <strong>Take back</strong> button.</li>
+                        <li>Use <strong>Back</strong> on Track Info and Friends of to return to the page you came from. In the HUD, Back can also restore the view you left with the extra transport button.</li>
+                    </ul>
+                </li>
+                <li><strong>Friends of</strong>
+                    <ul>
+                        <li>Friends of lists the <strong>similar artists you have</strong>: the ones Last.fm calls similar that are in your library, closest first, to play, queue, browse or open. MusicBee asks Last.fm, is told the artist&rsquo;s name, and keeps the answer.</li>
+                        <li>To stop Last.fm being asked, turn on <code>disableLastFm</code> on the Settings page. The hub then asks for no similar artists, on Friends of, in the HUD or for AutoQ.</li>
+                    </ul>
+                </li>
+                <li><strong>MBXGO catalogs</strong>
+                    <ul>
+                        <li>MBXGO, an optional companion, builds a catalog for your library from <strong>MusicBrainz</strong>: who wrote a song, its other recordings, the albums it is on, and the bands that share members, shown on the new <strong>Friends of</strong> page. <strong>Discogs</strong> can be added to it.</li>
+                        <li>MusicBrainz is downloaded once, about 26 GB. Press <strong>Build the catalog now</strong> on Track Info or Friends of. If nothing has been downloaded yet, <strong>Download and build</strong> does both and shows how far it is. The pages then read the catalog on your computer, not the internet.</li>
+                        <li>If you already have the download, on this computer or a share, give its folder there and it is not downloaded again.</li>
+                        <li>Several computers can share one set of downloads. Set <strong>Download folder</strong> under Settings &rarr; Programs &rarr; MBXGO on each computer.</li>
+                        <li>Each library now keeps its own catalog beside <code>truedat.db</code>. If your old catalog is in the download folder, rebuild it once for each library using the existing downloads.</li>
+                        <li>Open Status &rarr; Programs &rarr; MBXGO to check the downloads, build the catalog and add Discogs. If a shared drive is offline, Track Info and Friends of tell you to reconnect it.</li>
+                    </ul>
+                </li>
+                <li><strong>MusicBee&rsquo;s right-click menu</strong>
+                    <ul>
+                        <li>Right-click a track in MusicBee and choose <strong>MBXHub</strong> for Send to AutoQ, which now lives there. With MBXGO installed the entry also has Track Info and Friends of.</li>
+                        <li>Track Info and Friends of can be given a key in MusicBee&rsquo;s Preferences &gt; Hotkeys, like Send to AutoQ.</li>
+                        <li>Friends of can be opened for any track, not only the one playing.</li>
+                        <li>The AutoQ Workbench&rsquo;s list has Locate in Library in its right-click menu and, with MBXGO installed, Track Info and Friends of.</li>
+                        <li>A charm can add its own entries to both menus with the new <code>track</code> placement: open one of its pages for the track, locate the track in the library, or show its file in Explorer.</li>
+                        <li>The MBXHub entry can be switched off on the Settings page (<code>disableTrackMenu</code>); it goes at MusicBee&rsquo;s next start.</li>
                     </ul>
                 </li>
                 <li><strong>Scanning</strong>
                     <ul>
                         <li><strong>Truedat Scan</strong> uses the folders saved in MusicBee&rsquo;s <strong>Scan Folders for New Files</strong> dialog. It can find audio outside the library. No XML export is required.</li>
-                        <li>Automatic scans: new files and the tracks coming up are scanned by themselves, once you turn it on.</li>
+                        <li>Turn on automatic scans to analyze new files and upcoming tracks. The hub skips formats TrueDat lists as unsupported, including DSD.</li>
+                        <li><strong>Find duplicates</strong> reads the active mood catalog even when MusicBee&rsquo;s XML export is off.</li>
+                        <li>The Review page lists the files TrueDat could not analyze, each with its reason. Press <strong>Mark corrupt</strong> on a damaged one, or <strong>Undo</strong> to take that back. Needs TrueDat 0.5.5.5.</li>
+                        <li>Automatic scans pick up a file that failed once you have repaired or replaced it. Needs TrueDat 0.5.5.5.</li>
                         <li>The AutoQ Workbench shows how far a scan is and how long is left, with Show, Pause and Stop. Needs TrueDat 0.5.5.5.</li>
-                        <li><strong>Re-analyze all</strong> uses the same folders and asks for confirmation first.</li>
+                        <li>The new <strong>Library</strong> button on the Workbench&rsquo;s Tuning tab shows what TrueDat keeps for the library MusicBee has open, and lets a scan add what it doesn&rsquo;t keep yet.</li>
+                        <li><strong>Re-analyze all</strong> is in the Library window. It uses the same folders, tries failed files again, and asks for confirmation first.</li>
+                        <li>Show and Hide for the scan&rsquo;s window work on computers that open console programs in Windows Terminal.</li>
+                        <li>Improved support for automatic scanning when using more than 1 library.</li>
                     </ul>
                 </li>
                 <li><strong>AutoQ</strong>
@@ -214,10 +250,26 @@
                         <li>Track order uses TrueDat&rsquo;s new tempo reading.</li>
                     </ul>
                 </li>
+                <li><strong>Labs</strong>
+                    <ul>
+                        <li>The Labs page shows a song&rsquo;s timeline from its SMFM data: its keys, sections and chords, each with its time, for the playing track or one you look up. Needs MBXGO, and a file whose SMFM data TrueDat keeps.</li>
+                    </ul>
+                </li>
                 <li><strong>Settings and status</strong>
                     <ul>
+                        <li>The Settings page has eight headings where it had twenty-one: Dashboard, HUD and Charm Bar, Library, Playback, AutoQ, Search, Programs and Advanced.</li>
                         <li>TrueDat, MBXGO, MBXCast and the Shell are together under Programs.</li>
-                        <li>The status page lists each program the hub can start, with its version.</li>
+                        <li>The status page lists each program the hub can start, with its version. The Library section now counts videos.</li>
+                        <li>In the plugin settings, you can let MBXDist download signed copies of installed programs. <strong>Share installed builds with MBXDist</strong> is off by default.</li>
+                    </ul>
+                </li>
+                <li><strong>Access</strong>
+                    <ul>
+                        <li>Changed: the hub answers only under its own computer&rsquo;s names and addresses. If you reach it by another name, such as a reverse proxy&rsquo;s, add that name to <code>allowedHostNames</code>.</li>
+                        <li>Changed: a request can name a file on a network share only when your library uses that share. List any other share in <code>allowedShares</code>.</li>
+                        <li>Changed: with <strong>Disable Remote Configuration</strong> on (the default), other devices can no longer open the status page or start programs and builds.</li>
+                        <li>The Shell and the live feed follow the hub&rsquo;s access settings: removing a key or password disconnects the devices that used it.</li>
+                        <li>A Shell paired from another computer follows the hub&rsquo;s bans, allowed devices and IP filter too. Update the hub and that Shell together.</li>
                     </ul>
                 </li>
                 <li><strong>API</strong>
@@ -225,9 +277,12 @@
                         <li><code>/library/files</code> and <code>/library/search</code> now take the same searches, fields and sorting.</li>
                         <li>Sort by any field, or several at once.</li>
                         <li><code>artist:=Adele</code> matches the whole name. <code>select=</code> returns only the columns you name.</li>
+                        <li><code>flat=true</code> puts the fields you ask for on the row itself, beside <code>title</code> and <code>artist</code>, so the rows load as a table. Example: <code>/library/files?include=Composer,Year&amp;flat=true</code>. The <code>browse.defaultFlat</code> setting makes that the answer for every request that does not say. A page that reads these rows should say <code>flat=true</code> or <code>flat=false</code> in its request, so it works whatever a hub&rsquo;s default is.</li>
                         <li><code>/library/fields</code> lists every field, including your own tags.</li>
                         <li>Mood, valence, arousal and key can be returned, sorted by and used with <code>unique:</code>, not only searched.</li>
                         <li><code>/library/changes</code> lists what changed in the library.</li>
+                        <li>Check MBXGO with <code>/go/status</code>, set its download folder with <code>/go/downloads</code> and start or monitor a Discogs or Wikidata build with <code>/go/discogs</code> and <code>/go/wikidata</code>.</li>
+                        <li><code>/system/capabilities</code> advertises the TrueDat scan summary and, when available, the MBXDist inventory. Read scan counts and freshness at <code>/autoq/mood-cache/status?view=scan</code> even when build sharing is off.</li>
                         <li>Changed: an unknown name in <code>include</code> or <code>sort</code> is now an error that names it. Add <code>unknownNames=ignore</code> to skip it as before.</li>
                         <li>Changed: a tag write through <code>/rpc</code> must name its field.</li>
                     </ul>
@@ -1461,7 +1516,7 @@ you turn it on.</li>
                 <li><strong>Configurable Discovery Name</strong> - New <code>discoveryName</code> setting replaces cryptic hash identifiers
                     <ul>
                         <li>Friendly name pattern: <code>MBXHub (Name)</code> across SSDP, WS-Discovery, and mDNS</li>
-                        <li>Empty = machine name (e.g. &ldquo;MBXHub (PANDABOX)&rdquo;)</li>
+                        <li>Empty = machine name (e.g. &ldquo;MBXHub (MY-PC)&rdquo;)</li>
                         <li>Settings UI text field on General tab, configurable via <code>PUT /system/settings</code></li>
                     </ul>
                 </li>
