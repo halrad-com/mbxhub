@@ -1,47 +1,52 @@
-MBXHub All-in-One Preview
-=========================
+MBXHub installation and updates
+===============================
 
-Web Install:
-https://mbxhub.com/preview/mbxdist.exe
+For the latest Stable and Preview downloads and installation instructions,
+visit the MBXHub download page.
 
-Offline Download (Zip)
-https://mbxhub.com/preview/MBXDIST_2612_0.5.5.5-EV5.1.zip
+https://mbxhub.com/download.html
 
-Offline Download Self-extracting Installer (EXE)
-https://mbxhub.com/preview/MBXDIST_2612_0.5.5.5-EV5.1.EXE
+Keeping MBXHub up to date
+-------------------------
+You can return to the download page for each release. If you already have
+MBXDist, you can also use it to check for updates to MBXHub and TrueDat.
 
-You'll need MusicBee on Windows x64. If Windows prompts you, install the
-.NET 10 Desktop Runtime (x64), then open MBXDist again.
-https://getmusicbee.com/downloads/
+MBXDist only goes online with your permission. To stay offline, choose
+"Use local files" to install or update from the files in this package.
 
+1. Start the copy of MusicBee you want to update.
+2. Run mbxdist.exe and choose "Check online".
+3. Review the destination and available changes. Choose "Update" to apply them.
 
-Install or update
------------------
-Start Musicbee first, then run MBXdist.
+If MBXDist offers to update itself first, choose "Update MBXDist" to restart
+the installer and continue checking for updates.
 
-Details:
-1. Right-click the ZIP and choose Extract All. Keep the folders together.
+Installing from the all-in-one ZIP
+----------------------------------
+1. Right-click the ZIP and choose "Extract All". Keep the folders together.
 2. Start the copy of MusicBee you want to use with MBXHub.
-3. Run mbxdist.exe from the extracted folder. On first use, if only one
-   copy of MusicBee is running, MBXDist suggests its Plugins folder.
-4. Check that Source points to the extracted publish folder and Destination
-   points to the Plugins folder of the MusicBee copy you started.
-5. Click Install or Update. If prompted, choose Restart now. MBXDist closes
-   MusicBee and MBXHub Shell, finishes the update, and reopens MusicBee.
+3. Run mbxdist.exe from the extracted folder and choose "Use local files".
+4. Check the destination and choose "Install" or "Update".
 
-If you choose Later, open MBXDist and click Finish update when you're ready.
-If everything is up to date, you're done.
+If you already extracted this package, start at step 2.
 
 Using different folders?
 ------------------------
+MBXDist suggests the Plugins folder of the running copy of MusicBee.
+To change folders, open Advanced and go to Settings. Select the MusicBee
+folder or its Plugins folder. You can also change the destination for
+each tool under "Install to". MBXDist remembers your choices.
 
-MBXDist looks for installed tools and remembers your folder choices.
-If it misses a folder or suggests the wrong one, open Settings.
+Finishing an update
+-------------------
+If prompted, allow MBXDist to close MusicBee and MBXHub Shell. It will
+finish the update and restart MusicBee. If you decide to wait, open
+MBXDist again and choose "Finish update" when you're ready.
 
-- For MusicBee, pick a running copy under "Install to (Hub + Shell)" or click
-  "Choose destination" and select your MusicBee folder or its Plugins folder.
-- For Cast, Go, TrueDat or DiffyCat, click the tool's path under "Install to"
-  and select a detected folder or click "Change folder" to browse.
-- For a new download, click "Choose source" and select the folder you extracted.
+Requirements
+------------
+You need MusicBee on Windows x64. Download MusicBee from
+https://getmusicbee.com/downloads/
 
-Click "Back to updates" to check the paths before installing.
+If Windows prompts you, install the .NET 10
+Desktop Runtime (x64), then open MBXDist again.
